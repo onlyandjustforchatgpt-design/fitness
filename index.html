@@ -166,6 +166,10 @@ const day = (dt = S.date) => S.d[dayP(dt)] || {};
 const list = col => Object.keys(S.d).filter(k => k.startsWith(col + '/')).map(k => ({...S.d[k], id: k.slice(col.length + 1)}));
 const days = () => list('days').sort((a, b) => a.id < b.id ? -1 : 1);
 const foods = () => list('foods').sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+const SLOTS = [['am', 'Morning'], ['day', 'Day'], ['pm', 'Night']];
+const slotsOf = s => s.slots?.length ? s.slots : ['am'];
+// ticks are keyed id@slot; a bare id is a tick saved before slots existed
+const ticked = (d, s, slot) => !!(d.supps?.[s.id + '@' + slot] || (slot === slotsOf(s)[0] && d.supps?.[s.id]));
 const supps = () => list('supps').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 const splitDays = () => list('split').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 const tg = () => { const t = doc('settings/main')?.t || {}; return {...Object.fromEntries(NUT.map(([k,,, d]) => [k, has(t[k]) ? +t[k] : d])), water: has(t.water) ? +t.water : 4000}; };
@@ -199,7 +203,7 @@ addEventListener('pagehide', () => { for (const [p, v] of dirty) if (typeof v ==
 function totals(dt) {
   const d = day(dt), t = Object.fromEntries(NUT.map(([k]) => [k, 0]));
   for (const [m] of MEALS) for (const it of d.meals?.[m] || []) { const f = doc('foods/' + it?.food); if (f) for (const [k] of NUT) t[k] += (+f[k] || 0) * (+it.g || 0) / 100; }
-  for (const [id, on] of Object.entries(d.supps || {})) { const s = on && doc('supps/' + id); if (s) for (const [k] of NUT) t[k] += +s.n?.[k] || 0; }
+  for (const [key, on] of Object.entries(d.supps || {})) { const s = on && doc('supps/' + key.split('@')[0]); if (s) for (const [k] of NUT) t[k] += +s.n?.[k] || 0; }
   return t;
 }
 const itemN = it => { const f = doc('foods/' + it?.food) || {}; const r = (+it?.g || 0) / 100; return {kcal: (+f.kcal || 0) * r, p: (+f.p || 0) * r}; };
@@ -278,7 +282,7 @@ function vToday() {
       <div class="q" role="group" aria-label="Sleep quality, 1 to 5">${[1,2,3,4,5].map(n => `<button class="chip" data-a="q" data-v="${n}" aria-pressed="${sl.q === n}">${n}</button>`).join('')}</div>
       <p class="sub">Quality: 1 awful · 5 great</p></section>
     <section class="card"><div class="head"><h2>Supplements</h2>${sup.length ? `<button class="btn ghost sm" data-a="suppall">Tick all</button>` : ''}</div>
-      ${sup.length ? `<div class="chips">${sup.map(s => `<button class="chip" data-a="supp" data-id="${esc(s.id)}" aria-pressed="${!!d.supps?.[s.id]}">${esc(s.name)}${s.dose ? `<small>${esc(s.dose)}</small>` : ''}</button>`).join('')}</div>` : `<p class="empty">Add your supplements in Setup.</p>`}</section>
+      ${sup.length ? SLOTS.map(([slot, label]) => { const here = sup.filter(s => slotsOf(s).includes(slot)); return here.length ? `<p class="pdate" style="margin:12px 0 8px">${label}</p><div class="chips">${here.map(s => `<button class="chip" data-a="supp" data-id="${esc(s.id)}" data-s="${slot}" aria-pressed="${ticked(d, s, slot)}">${esc(s.name)}${s.dose ? `<small>${esc(s.dose)}</small>` : ''}</button>`).join('')}</div>` : ''; }).join('') : `<p class="empty">Add your supplements in Setup.</p>`}</section>
     <section class="card"><h2>Training</h2><p style="font-size:20px;font-weight:600">${sp ? esc(sp.name) : 'No split set up'}</p><p class="sub" data-live="trcount"></p>
       <div class="rowbtns"><a class="btn acc" href="#train">Log workout</a><a class="btn ghost" href="#food">Log food</a></div></section>
   </div>`;
@@ -410,7 +414,8 @@ function vSetup() {
     ${S.edit === path ? `<div class="form">
       <div><label class="sub" for="${esc(path)}-name">Name</label>${txtIn(path + '-name', 'name', o.name, '', path)}</div>
       ${kind === 'supp' ? `<div><label class="sub" for="${esc(path)}-dose">Dose</label>${txtIn(path + '-dose', 'dose', o.dose, 'e.g. 2 capsules, 25 µg', path)}</div>
-        <details ${Object.keys(o.n || {}).length ? 'open' : ''}><summary>Nutrients per daily dose (optional)</summary>${nutForm(path, o, 'n|', 'Ticked supplements add these amounts to your micronutrient totals. Read them off the bottle label.')}</details>`
+        <div><p class="sub" style="margin:0 0 6px">When you take it</p><div class="chips">${SLOTS.map(([sl, l]) => `<button class="chip" data-a="suppslot" data-p="${esc(path)}" data-s="${sl}" aria-pressed="${slotsOf(o).includes(sl)}">${l}</button>`).join('')}</div></div>
+        <details ${Object.keys(o.n || {}).length ? 'open' : ''}><summary>Nutrients per dose (optional)</summary>${nutForm(path, o, 'n|', 'Each tick adds these amounts to your micronutrient totals, so taking it morning and night counts twice. Read them off the bottle label.')}</details>`
       : `<p class="sub" style="margin:0">Per 100 g, raw weight.${o.src ? ' Source: ' + esc(o.src) : ''}</p>${nutForm(path, o, '')}`}
       <button class="btn ghost warn" data-a="delitem" data-p="${esc(path)}">${twice('del' + path, 'Delete')}</button></div>` : ''}`;
   return `<h1>Setup</h1>
@@ -432,7 +437,7 @@ function vSetup() {
   <section class="card" id="s-foods"><div class="head"><h2>Foods</h2><button class="btn sm" data-a="newfood">+ Food</button></div>
   ${foods().map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet.</p>`}</section>
   <section class="card" id="s-supps"><div class="head"><h2>Supplements</h2><button class="btn sm" data-a="newsupp">+ Supplement</button></div>
-  ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + (Object.keys(s.n || {}).length ? ' · counts toward micros' : ''), '', 'supp')).join('') || `<p class="empty">No supplements yet.</p>`}</section>
+  ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + (Object.keys(s.n || {}).length ? ' · counts toward micros' : ''), '', 'supp')).join('') || `<p class="empty">No supplements yet.</p>`}</section>
   <section class="card" id="s-targets"><h2>Daily targets</h2>
   <div class="tgrid">${[...MAC.slice(0, 5), ['water', 'Water', 'ml', 4000]].map(([k, l, u, d]) => `<div><label for="t-${k}">${l} (${u})</label>${numIn('t-' + k, 't|' + k, T[k], d, '', 'settings/main')}</div>`).join('')}</div>
   <details><summary>Micronutrient targets</summary><div class="tgrid">${MIC.map(([k, l, u, d]) => `<div><label for="t-${k}">${l} (${u})</label>${numIn('t-' + k, 't|' + k, T[k], d, '', 'settings/main')}</div>`).join('')}</div>
@@ -472,8 +477,9 @@ const A = {
   dtoday() { S.date = today(); render(); },
   dpick(ds, el) { if (el.value && el.value <= today()) { S.date = el.value; render(); } },
   q(ds) { sday(o => { o.sl ||= {}; o.sl.q = o.sl.q === +ds.v ? undefined : +ds.v; if (o.sl.q === undefined) delete o.sl.q; }); },
-  supp(ds) { sday(o => { o.supps ||= {}; if (o.supps[ds.id]) delete o.supps[ds.id]; else o.supps[ds.id] = true; }); },
-  suppall() { sday(o => { o.supps = Object.fromEntries(supps().map(s => [s.id, true])); }); },
+  supp(ds) { sday(o => { o.supps ||= {}; if (o.supps[ds.id]) { delete o.supps[ds.id]; o.supps[ds.id + '@' + slotsOf(doc('supps/' + ds.id) || {})[0]] = true; } const k = ds.id + '@' + ds.s; if (o.supps[k]) delete o.supps[k]; else o.supps[k] = true; }); },
+  suppall() { sday(o => { o.supps = Object.fromEntries(supps().flatMap(s => slotsOf(s).map(sl => [s.id + '@' + sl, true]))); }); },
+  suppslot(ds) { edit(ds.p, o => { const cur = slotsOf(o); o.slots = cur.includes(ds.s) ? cur.filter(x => x !== ds.s) : SLOTS.map(x => x[0]).filter(x => x === ds.s || cur.includes(x)); if (!o.slots.length) o.slots = [ds.s]; }) && render(); },
   additem(ds, el) {
     const id = el.value; if (!id) return;
     if (!sday(o => { ((o.meals ||= {})[ds.m] ||= []).push({food: id, g: lastGrams(id)}); })) { el.value = ''; return; }
