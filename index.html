@@ -232,6 +232,7 @@ function chosenSplit(dt = S.date) {
 const lastSession = (name, dt = S.date) => { const d = prevWith(dt, x => x.tr?.ex?.[name]?.some(s => s && (has(s.kg) || has(s.reps)))); return d && {id: d.id, sets: d.tr.ex[name]}; };
 const lastGrams = id => { for (const d of days().reverse()) for (const [m] of MEALS) for (const it of d.meals?.[m] || []) if (it?.food === id && has(it.g)) return +it.g; return 100; };
 const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id => ({id, date: d.id})));
+const list_names = () => { const d = day(); return (chosenSplit()?.ex || []).map(e => d.tr?.swap?.[e.name] || e.name); };
 const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => [...Object.keys(d.tr?.ex || {}), ...Object.values(d.tr?.swap || {})])].filter(Boolean))];
 // unit: from the split, else the one last typed for a swapped-in exercise
 const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
@@ -333,7 +334,7 @@ function vTrain() {
   const extras = Object.keys(ex).filter(n => !list_.some(e => e.name === n));
   const card = (e, ei) => {
     const sets = ex[e.name] || [], last = lastSession(e.name), target = parseInt(e.sets) || 0;
-    const rows = Math.max(sets.length, target, 1), editing = e.plan && S.swap === e.plan;
+    const rows = d.tr?.n?.[e.name] || Math.max(sets.length, target, 1), editing = e.plan && S.swap === e.plan;
     return `<section class="card ex" data-ex="${esc(e.name)}"><div class="head"><span class="grip" aria-hidden="true" title="Drag to reorder">⠿</span>${editing ? `<div class="addrow" style="flex:1"><input id="swapin" list="exlist" value="${esc(e.name)}" placeholder="Exercise you did instead" autocomplete="off" aria-label="Exercise you did instead of ${esc(e.plan)}" style="flex:1 1 140px"><button class="btn sm" data-a="swapok" data-x="${esc(e.plan)}">Done</button></div>` : `<h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span>`}</div>
     ${e.orig ? `<div class="swapped"><span>Instead of ${esc(e.orig)}</span><label>Unit ${txtIn(`u-${ei}`, `tr|unit|${e.name}`, d.tr?.unit?.[e.name], e.unit || 'kg', '', 'style="width:90px" aria-label="Weight unit"')}</label><button class="btn ghost sm" data-a="swapok" data-x="${esc(e.plan)}" data-back="1">Undo swap</button></div>` : ''}
     <p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const t = topSet(last?.sets); return t ? `<br><b>Top set last time: ${fmt(t.kg, 2)} ${esc(e.unit || 'kg')} × ${fmt(t.reps)}</b>` : ''; })()}</p>
@@ -568,15 +569,18 @@ const A = {
   calmv(ds) { const [y, m] = S.cal.split('-').map(Number), d = new Date(y, m - 1 + +ds.d, 1); S.cal = ymd(d).slice(0, 7); render(); },
   calday(ds) { if (ds.id <= today()) { S.date = ds.id; render(); scrollTo(0, 0); } },
   sday(ds) { sday(o => { (o.tr ||= {}).day = ds.id; }); },
-  addset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.push(null); o.tr.day ||= chosenSplit()?.id; }); },
-  delset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.pop(); if (!a.some(Boolean) && !chosenSplit()?.ex?.some(e => e.name === ds.x)) delete t[ds.x]; }); },
-  copylast(ds) { const l = lastSession(ds.x); if (l) sday(o => { ((o.tr ||= {}).ex ||= {})[ds.x] = structuredClone(l.sets); o.tr.day ||= chosenSplit()?.id; }); },
+  // tr.n = sets shown that day, so a day can do fewer (or more) sets than the plan
+  addset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); t[ds.x] ||= []; (o.tr.n ||= {})[ds.x] = +ds.n + 1; o.tr.day ||= chosenSplit()?.id; }); },
+  delset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}), n = Math.max(1, +ds.n - 1); (o.tr.n ||= {})[ds.x] = n; const a = t[ds.x]; if (a) a.length = Math.min(a.length, n);
+    if (a && !a.some(Boolean) && !list_names().includes(ds.x)) { delete t[ds.x]; delete o.tr.n[ds.x]; } }); },
+  copylast(ds) { const l = lastSession(ds.x); if (l) sday(o => { ((o.tr ||= {}).ex ||= {})[ds.x] = structuredClone(l.sets); if (o.tr.n) delete o.tr.n[ds.x]; o.tr.day ||= chosenSplit()?.id; }); },
   swap(ds) { S.swap = ds.x; render(); const i = $('#swapin'); i?.focus(); i?.select(); },
   swapok(ds) {
     const plan = ds.x, n = ds.back ? plan : ($('#swapin')?.value || '').trim().replace(/\|/g, '') || plan; S.swap = null;
     sday(o => { const t = o.tr ||= {}, was = t.swap?.[plan] || plan;
       if (n === plan) { if (t.swap) delete t.swap[plan]; } else (t.swap ||= {})[plan] = n;
       if (was !== n && t.ex?.[was] && !t.ex[n]) { t.ex[n] = t.ex[was]; delete t.ex[was]; } // keep sets already typed
+      if (was !== n && t.n?.[was] && !t.n[n]) { t.n[n] = t.n[was]; delete t.n[was]; }
       if (t.order) t.order = t.order.map(x => x === was ? n : x);
       t.day ||= chosenSplit()?.id; });
   },
