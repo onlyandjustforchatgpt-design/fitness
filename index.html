@@ -91,6 +91,7 @@ input:focus{border-color:var(--acc);outline:0}
 #exs{position:relative}#exs>.card.ex{position:relative;transition:scale .18s,box-shadow .18s}
 #exs>.card.ex.dragging{scale:1.03;z-index:5;box-shadow:0 18px 40px rgba(0,0,0,.55),0 0 0 2px var(--acc)}
 .grip:active{cursor:grabbing}
+.swapped{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--mute);font-size:14px;margin:-4px 0 6px}.swapped span{color:var(--acc);font-weight:600}.swapped label{display:flex;align-items:center;gap:6px}
 .last{color:var(--mute);font-size:14px;margin:4px 0 10px}
 .sets{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
 .sets .h{font-size:13px;color:var(--mute)}
@@ -231,8 +232,9 @@ function chosenSplit(dt = S.date) {
 const lastSession = (name, dt = S.date) => { const d = prevWith(dt, x => x.tr?.ex?.[name]?.some(s => s && (has(s.kg) || has(s.reps)))); return d && {id: d.id, sets: d.tr.ex[name]}; };
 const lastGrams = id => { for (const d of days().reverse()) for (const [m] of MEALS) for (const it of d.meals?.[m] || []) if (it?.food === id && has(it.g)) return +it.g; return 100; };
 const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id => ({id, date: d.id})));
-const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => Object.keys(d.tr?.ex || {}))].filter(Boolean))];
-const exUnit = n => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || 'kg';
+const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => [...Object.keys(d.tr?.ex || {}), ...Object.values(d.tr?.swap || {})])].filter(Boolean))];
+// unit: from the split, else the one last typed for a swapped-in exercise
+const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
 // heaviest set; ties go to the one with more reps
 const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => !b || +x.kg > +b.kg || (+x.kg === +b.kg && +x.reps > +b.reps) ? x : b, null);
 const setsFmt = sets => (sets || []).filter(s => s && (has(s.kg) || has(s.reps))).map(s => `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
@@ -326,12 +328,14 @@ function vFood() {
 function vTrain() {
   const sp = splitDays(), cur = chosenSplit(), d = day(), ex = d.tr?.ex || {};
   if (!sp.length) return dateBar() + `<section class="card"><h2>No split yet</h2><p class="sub">Set up your training days and exercises once, then logging is just weights and reps.</p><div class="rowbtns"><a class="btn acc" href="#setup">Set up my split</a></div></section>`;
-  const list_ = (cur?.ex || []).filter(e => e.name);
+  // a day can swap a planned exercise for another (different gym); sets and history follow the new name
+  const list_ = (cur?.ex || []).filter(e => e.name).map(e => { const n = d.tr?.swap?.[e.name]; return n ? {...e, name: n, orig: e.name, plan: e.name, unit: d.tr?.unit?.[n] || exUnit(n, '')} : {...e, plan: e.name}; });
   const extras = Object.keys(ex).filter(n => !list_.some(e => e.name === n));
   const card = (e, ei) => {
     const sets = ex[e.name] || [], last = lastSession(e.name), target = parseInt(e.sets) || 0;
-    const rows = Math.max(sets.length, target, 1);
-    return `<section class="card ex" data-ex="${esc(e.name)}"><div class="head"><span class="grip" aria-hidden="true" title="Drag to reorder">⠿</span><h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span></div>
+    const rows = Math.max(sets.length, target, 1), editing = e.plan && S.swap === e.plan;
+    return `<section class="card ex" data-ex="${esc(e.name)}"><div class="head"><span class="grip" aria-hidden="true" title="Drag to reorder">⠿</span>${editing ? `<div class="addrow" style="flex:1"><input id="swapin" list="exlist" value="${esc(e.name)}" placeholder="Exercise you did instead" autocomplete="off" aria-label="Exercise you did instead of ${esc(e.plan)}" style="flex:1 1 140px"><button class="btn sm" data-a="swapok" data-x="${esc(e.plan)}">Done</button></div>` : `<h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span>`}</div>
+    ${e.orig ? `<div class="swapped"><span>Instead of ${esc(e.orig)}</span><label>Unit ${txtIn(`u-${ei}`, `tr|unit|${e.name}`, d.tr?.unit?.[e.name], e.unit || 'kg', '', 'style="width:90px" aria-label="Weight unit"')}</label><button class="btn ghost sm" data-a="swapok" data-x="${esc(e.plan)}" data-back="1">Undo swap</button></div>` : ''}
     <p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const t = topSet(last?.sets); return t ? `<br><b>Top set last time: ${fmt(t.kg, 2)} ${esc(e.unit || 'kg')} × ${fmt(t.reps)}</b>` : ''; })()}</p>
     <div class="sets"><span class="h">Set</span><span class="h">${esc(e.unit || 'kg')}</span><span class="h">Reps</span>
     ${Array.from({length: rows}, (_, i) => `<span class="h">${i + 1}</span>
@@ -339,7 +343,8 @@ function vTrain() {
       ${numIn(`s-${ei}-${i}-r`, `tr|ex|${e.name}|${i}|reps`, sets[i]?.reps, last?.sets?.[i]?.reps ?? '', `inputmode="numeric" aria-label="Set ${i + 1} reps"`)}`).join('')}</div>
     <div class="rowbtns"><button class="btn ghost sm" data-a="addset" data-x="${esc(e.name)}" data-n="${rows}">+ Set</button>
     ${rows > 1 ? `<button class="btn ghost sm" data-a="delset" data-x="${esc(e.name)}" data-n="${rows}">− Set</button>` : ''}
-    ${last && !sets.some(s => s && (has(s.kg) || has(s.reps))) ? `<button class="btn ghost sm" data-a="copylast" data-x="${esc(e.name)}">Copy last session</button>` : ''}</div></section>`;
+    ${last && !sets.some(s => s && (has(s.kg) || has(s.reps))) ? `<button class="btn ghost sm" data-a="copylast" data-x="${esc(e.name)}">Copy last session</button>` : ''}
+    ${e.plan && !editing ? `<button class="btn ghost sm" data-a="swap" data-x="${esc(e.plan)}">⇄ Swap</button>` : ''}</div></section>`;
   };
   return dateBar() + `<h1>${esc(cur?.name || '')}</h1>
   <div class="chips" role="group" aria-label="Split day">${sp.map(s => `<button class="chip" data-a="sday" data-id="${esc(s.id)}" aria-pressed="${s.id === cur?.id}">${esc(s.name)}${!d.tr?.day && s.id === cur?.id ? '<small>next up</small>' : ''}</button>`).join('')}</div>
@@ -534,7 +539,7 @@ const drop = () => { if (!drag || drag.done) return; drag.done = true; cancelAni
     if (moved) edit(dayP(), o => { (o.tr ||= {}).order = order; }); render(); }, 220); };
 main.addEventListener('pointerup', drop); main.addEventListener('pointercancel', drop);
 const schedule = () => typing() ? (pendingRender = true) : render();
-main.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) render(); }, 0));
+main.addEventListener('focusout', e => { if (e.target.dataset?.k?.startsWith('tr|unit|')) pendingRender = true; setTimeout(() => { if (pendingRender && !typing()) render(); }, 0); });
 
 // ---------- actions ----------
 const sday = fn => edit(dayP(), fn) && render();
@@ -566,6 +571,15 @@ const A = {
   addset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.push(null); o.tr.day ||= chosenSplit()?.id; }); },
   delset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.pop(); if (!a.some(Boolean) && !chosenSplit()?.ex?.some(e => e.name === ds.x)) delete t[ds.x]; }); },
   copylast(ds) { const l = lastSession(ds.x); if (l) sday(o => { ((o.tr ||= {}).ex ||= {})[ds.x] = structuredClone(l.sets); o.tr.day ||= chosenSplit()?.id; }); },
+  swap(ds) { S.swap = ds.x; render(); const i = $('#swapin'); i?.focus(); i?.select(); },
+  swapok(ds) {
+    const plan = ds.x, n = ds.back ? plan : ($('#swapin')?.value || '').trim().replace(/\|/g, '') || plan; S.swap = null;
+    sday(o => { const t = o.tr ||= {}, was = t.swap?.[plan] || plan;
+      if (n === plan) { if (t.swap) delete t.swap[plan]; } else (t.swap ||= {})[plan] = n;
+      if (was !== n && t.ex?.[was] && !t.ex[n]) { t.ex[n] = t.ex[was]; delete t.ex[was]; } // keep sets already typed
+      if (t.order) t.order = t.order.map(x => x === was ? n : x);
+      t.day ||= chosenSplit()?.id; });
+  },
   addex() { const n = $('#newex').value.trim().replace(/\|/g, ''); if (n) sday(o => { const t = ((o.tr ||= {}).ex ||= {}); t[n] ||= [null]; o.tr.day ||= chosenSplit()?.id; }); },
   popen(ds) { S.pv = +ds.i; S.confirm = null; render(); },
   pclose() { S.pv = null; render(); },
@@ -617,6 +631,7 @@ const showRes = el => { const m = el.dataset.search, box = $('#res-' + m), q = e
   box.hidden = false; };
 main.addEventListener('focusin', e => { if (e.target.dataset?.search) showRes(e.target); });
 main.addEventListener('focusout', e => { const el = e.target; if (el.dataset?.search) setTimeout(() => { if (document.activeElement !== el) { const b = $('#res-' + el.dataset.search); if (b) b.hidden = true; } }, 250); });
+main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'swapin') { e.preventDefault(); e.target.closest('.addrow').querySelector('[data-a=swapok]').click(); } });
 main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.search) { e.preventDefault(); $('#res-' + e.target.dataset.search + ' .res')?.click(); } });
 main.addEventListener('mousedown', e => { if (e.target.closest('.res')) e.preventDefault(); });
 main.addEventListener('input', e => {
