@@ -224,6 +224,8 @@ const lastGrams = id => { for (const d of days().reverse()) for (const [m] of ME
 const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id => ({id, date: d.id})));
 const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => Object.keys(d.tr?.ex || {}))].filter(Boolean))];
 const exUnit = n => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || 'kg';
+// heaviest set; ties go to the one with more reps
+const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => !b || +x.kg > +b.kg || (+x.kg === +b.kg && +x.reps > +b.reps) ? x : b, null);
 const setsFmt = sets => (sets || []).filter(s => s && (has(s.kg) || has(s.reps))).map(s => `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
 
 // ---------- bits ----------
@@ -321,7 +323,7 @@ function vTrain() {
     const sets = ex[e.name] || [], last = lastSession(e.name), target = parseInt(e.sets) || 0;
     const rows = Math.max(sets.length, target, 1);
     return `<section class="card ex"><div class="head"><h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span></div>
-    <p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}</p>
+    <p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const t = topSet(last?.sets); return t ? `<br><b>Top set last time: ${fmt(t.kg, 2)} ${esc(e.unit || 'kg')} × ${fmt(t.reps)}</b>` : ''; })()}</p>
     <div class="sets"><span class="h">Set</span><span class="h">${esc(e.unit || 'kg')}</span><span class="h">Reps</span>
     ${Array.from({length: rows}, (_, i) => `<span class="h">${i + 1}</span>
       ${numIn(`s-${ei}-${i}-kg`, `tr|ex|${e.name}|${i}|kg`, sets[i]?.kg, last?.sets?.[i]?.kg ?? '', `aria-label="Set ${i + 1} kilograms"`)}
