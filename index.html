@@ -86,7 +86,9 @@ input:focus{border-color:var(--acc);outline:0}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .mrow .track{grid-column:1/-1;height:6px}
 .mrow .num{font:600 16px Barlow,sans-serif}
-.ex .head h3{font-size:22px}
+.ex .head h3{font-size:22px;flex:1}
+.grip{touch-action:none;cursor:grab;font-size:22px;color:var(--mute);padding:6px 10px 6px 0;margin:-6px 0;user-select:none;-webkit-user-select:none}
+.card.ex.dragging{opacity:.85;outline:2px solid var(--acc);position:relative;z-index:2}
 .last{color:var(--mute);font-size:14px;margin:4px 0 10px}
 .sets{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
 .sets .h{font-size:13px;color:var(--mute)}
@@ -327,7 +329,7 @@ function vTrain() {
   const card = (e, ei) => {
     const sets = ex[e.name] || [], last = lastSession(e.name), target = parseInt(e.sets) || 0;
     const rows = Math.max(sets.length, target, 1);
-    return `<section class="card ex"><div class="head"><h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span></div>
+    return `<section class="card ex" data-ex="${esc(e.name)}"><div class="head"><span class="grip" aria-hidden="true" title="Drag to reorder">⠿</span><h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span></div>
     <p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const t = topSet(last?.sets); return t ? `<br><b>Top set last time: ${fmt(t.kg, 2)} ${esc(e.unit || 'kg')} × ${fmt(t.reps)}</b>` : ''; })()}</p>
     <div class="sets"><span class="h">Set</span><span class="h">${esc(e.unit || 'kg')}</span><span class="h">Reps</span>
     ${Array.from({length: rows}, (_, i) => `<span class="h">${i + 1}</span>
@@ -339,7 +341,8 @@ function vTrain() {
   };
   return dateBar() + `<h1>${esc(cur?.name || '')}</h1>
   <div class="chips" role="group" aria-label="Split day">${sp.map(s => `<button class="chip" data-a="sday" data-id="${esc(s.id)}" aria-pressed="${s.id === cur?.id}">${esc(s.name)}${!d.tr?.day && s.id === cur?.id ? '<small>next up</small>' : ''}</button>`).join('')}</div>
-  ${list_.map(card).join('')}${extras.map((n, i) => card({name: n}, 100 + i)).join('')}
+  ${(() => { const all = [...list_, ...extras.map(n => ({name: n}))], ord = d.tr?.order || [], pos = e => { const i = ord.indexOf(e.name); return i < 0 ? 1e3 + all.indexOf(e) : i; };
+    return `<div id="exs">${all.sort((a, b) => pos(a) - pos(b)).map(card).join('')}</div>`; })()}
   ${!list_.length && !extras.length ? `<section class="card"><p class="empty">No exercises on this day. Add them in Setup, or add one below.</p></section>` : ''}
   <section class="card"><h2>Add an exercise</h2><div class="addrow"><input id="newex" list="exlist" placeholder="Exercise name" autocomplete="off" style="flex:1 1 200px"><datalist id="exlist">${exNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist><button class="btn" data-a="addex">Add</button></div></section>` + vCal();
 }
@@ -497,7 +500,24 @@ function render() {
   document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current', a.dataset.tab === S.tab) || a.dataset.tab === S.tab && a.setAttribute('aria-current', 'page'));
   live(); if (S.tab === 'trends') drawCharts(); fillPhotos();
 }
-const typing = () => { const a = document.activeElement; return a && main.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
+const typing = () => { const a = document.activeElement; return drag || a && main.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
+// exercise reordering: drag a card by its ⠿ handle; the order is saved on that day only
+let drag = null;
+main.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.grip'); if (!g) return;
+  e.preventDefault(); g.setPointerCapture(e.pointerId);
+  const card = g.closest('.card.ex'); card.classList.add('dragging');
+  const ids = () => [...$('#exs').children].map(c => c.dataset.ex).join('|');
+  drag = {card, y: e.clientY, was: ids(), t: setInterval(() => { const y = drag.y; if (y < 80) scrollBy(0, -12); else if (y > innerHeight - 120) scrollBy(0, 12); move(); }, 16)};
+});
+const move = () => { const {card, y} = drag, sibs = [...card.parentNode.children].filter(c => c !== card);
+  const next = sibs.find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  if (next !== card.nextElementSibling || !next && card.nextElementSibling) card.parentNode.insertBefore(card, next || null); };
+main.addEventListener('pointermove', e => { if (drag) { drag.y = e.clientY; move(); } });
+const drop = () => { if (!drag) return; clearInterval(drag.t); drag.card.classList.remove('dragging');
+  const order = [...$('#exs').children].map(c => c.dataset.ex), moved = order.join('|') !== drag.was; drag = null;
+  if (moved) edit(dayP(), o => { (o.tr ||= {}).order = order; }); render(); };
+main.addEventListener('pointerup', drop); main.addEventListener('pointercancel', drop);
 const schedule = () => typing() ? (pendingRender = true) : render();
 main.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) render(); }, 0));
 
