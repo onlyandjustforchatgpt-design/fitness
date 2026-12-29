@@ -82,6 +82,8 @@ input:focus{border-color:var(--acc);outline:0}
 .item input{text-align:right;width:76px}.item .field{grid-row:span 2}.item .x{grid-row:span 2}
 .addrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.addrow input{flex:1 1 200px}
 .results{display:grid;gap:4px;margin-top:6px}.results[hidden]{display:none}
+.mus{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:4px 14px;align-items:center;font-size:15px}.mus .h{font-size:12px;color:var(--mute);text-align:right}.mus .num{text-align:right;font:600 16px Barlow,sans-serif}.mus span.num{color:var(--mute);font-weight:500}.mus .track{grid-column:1/-1;height:5px;margin-bottom:6px}
+.exq{flex:1 1 100%}.exq input{width:100%}.exq .results{max-height:300px;overflow:auto}
 .res{display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:44px;padding:8px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer;font-weight:500}.res small{color:var(--mute);font-size:13px}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .mrow .track{grid-column:1/-1;height:6px}
@@ -214,10 +216,26 @@ addEventListener('pagehide', () => { for (const [p, v] of dirty) if (typeof v ==
 // ---------- derived ----------
 const grams = it => { const f = doc('foods/' + it?.food); return it && has(it.s) && +f?.serv ? it.s * f.serv : +it?.g || 0; };
 const servLabel = f => f?.servName || 'serving';
+// supplements: 'Nutrients per dose' if filled in, else read from the name and dose text (e.g. Vitamin D + "5000 IU")
+const SUPN = [[/vit(amin)?\.?\s*d\b|\bd3\b/, 'vd'], [/vit(amin)?\.?\s*c\b/, 'vc'], [/vit(amin)?\.?\s*k\b|\bk2\b/, 'vk'], [/vit(amin)?\.?\s*b12|\bb12\b/, 'b12'], [/vit(amin)?\.?\s*e\b/, 've'], [/vit(amin)?\.?\s*a\b/, 'va'],
+  [/zinc/, 'zn'], [/magnesium/, 'mg'], [/fish oil|omega|krill/, 'om3'], [/calcium/, 'ca'], [/iron\b/, 'fe'], [/selenium/, 'se'], [/potassium/, 'k'], [/folate|folic/, 'b9']];
+function autoN(s) {
+  const r = SUPN.find(([re]) => re.test((s.name || '').toLowerCase())); if (!r) return null;
+  const k = r[1], dose = (s.dose || '').toLowerCase().replace(/,/g, '').replace(/μ/g, 'µ');
+  const toMg = (v, u) => u === 'g' ? v * 1000 : u === 'mg' ? v : u === 'iu' ? (k === 'vd' ? v / 40 / 1000 : null) : v / 1000;
+  let mg, est = false;
+  if (k === 'om3' && /epa|dha/.test(dose)) mg = [...dose.matchAll(/(\d+(?:\.\d+)?)\s*mg\s*(?:of\s*)?(?:epa|dha)|(?:epa|dha)\s*:?\s*(\d+(?:\.\d+)?)\s*mg/g)].reduce((a, m) => a + +(m[1] || m[2]), 0);
+  else { const m = dose.match(/(\d+(?:\.\d+)?)\s*(mg|mcg|µg|ug|iu|g)\b/); if (!m) return null; mg = toMg(+m[1], m[2]); if (mg == null) return null;
+    const x = dose.match(/(\d+)\s*[x×]\s*\d/); if (x) mg *= +x[1];
+    if (k === 'om3') { mg *= 0.3; est = true; } } // shortcut: plain fish oil is ~30% EPA+DHA; exact label numbers beat this
+  if (!mg) return null;
+  return {n: {[k]: LAB[k][2] === 'mg' ? mg : mg * 1000}, k, est};
+}
+const suppN = s => Object.values(s.n || {}).some(has) ? s.n : autoN(s)?.n || {};
 function totals(dt) {
   const d = day(dt), t = Object.fromEntries(NUT.map(([k]) => [k, 0]));
   for (const [m] of MEALS) for (const it of d.meals?.[m] || []) { const f = doc('foods/' + it?.food); if (f) for (const [k] of NUT) t[k] += (+f[k] || 0) * grams(it) / 100; }
-  for (const [key, on] of Object.entries(d.supps || {})) { const s = on && doc('supps/' + key.split('@')[0]); if (s) for (const [k] of NUT) t[k] += +s.n?.[k] || 0; }
+  for (const [key, on] of Object.entries(d.supps || {})) { const s = on && doc('supps/' + key.split('@')[0]); if (s) { const n = suppN(s); for (const [k] of NUT) t[k] += +n[k] || 0; } }
   return t;
 }
 const itemN = it => { const f = doc('foods/' + it?.food) || {}; const r = grams(it) / 100; return {kcal: (+f.kcal || 0) * r, p: (+f.p || 0) * r}; };
@@ -229,15 +247,19 @@ function chosenSplit(dt = S.date) {
   const prev = prevWith(dt, d => d.tr?.day);
   return sp[(sp.findIndex(s => s.id === prev?.tr.day) + 1) % sp.length];
 }
-const lastSession = (name, dt = S.date) => { const d = prevWith(dt, x => x.tr?.ex?.[name]?.some(s => s && (has(s.kg) || has(s.reps)))); return d && {id: d.id, sets: d.tr.ex[name]}; };
+// exercises with the same name (ignoring case, spaces, hyphens and a plural s) share one history, whichever day they were on
+const nk = n => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => w.length > 3 ? w.replace(/s$/, '') : w).join(' ');
+const exSets = (d, name) => { const k = nk(name); return Object.entries(d.tr?.ex || {}).filter(([n]) => nk(n) === k).flatMap(([, a]) => a || []); };
+const logged = s => s && (has(s.kg) || has(s.reps));
+const lastSession = (name, dt = S.date) => { const d = prevWith(dt, x => exSets(x, name).some(logged)); return d && {id: d.id, sets: exSets(d, name)}; };
 const lastGrams = id => { for (const d of days().reverse()) for (const [m] of MEALS) for (const it of d.meals?.[m] || []) if (it?.food === id && has(it.g)) return +it.g; return 100; };
 const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id => ({id, date: d.id})));
 const list_names = () => { const d = day(); return (chosenSplit()?.ex || []).map(e => d.tr?.swap?.[e.name] || e.name); };
-const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => [...Object.keys(d.tr?.ex || {}), ...Object.values(d.tr?.swap || {})])].filter(Boolean))];
+const exNames = () => { const m = new Map(); for (const n of [...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => [...Object.keys(d.tr?.ex || {}), ...Object.values(d.tr?.swap || {})])]) if (n && !m.has(nk(n))) m.set(nk(n), n); return [...m.values()]; };
 // unit: from the split, else the one last typed for a swapped-in exercise
 // volume: a plate is 20 kg and the number is per side, so 3 plates = 120 kg (bar/machine weight ignored)
 const volKg = u => /plate/i.test(u || '') ? 40 : 1;
-const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
+const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => nk(e.name) === nk(n))?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
 // heaviest set; ties go to the one with more reps
 const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => !b || +x.kg > +b.kg || (+x.kg === +b.kg && +x.reps > +b.reps) ? x : b, null);
 const setsFmt = sets => (sets || []).filter(s => s && (has(s.kg) || has(s.reps))).map(s => `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
@@ -263,7 +285,7 @@ const LIVE = {
     const t = totals(S.date), T = tg(), left = T.kcal - t.kcal;
     return `<p class="lbl">${left >= 0 ? 'Calories left' : 'Calories over'}</p><div class="big">${fmt(Math.abs(left))}</div>
     <p class="lbl">${fmt(t.kcal)} eaten of ${fmt(T.kcal)} kcal</p>
-    <div class="bars">${['p','c','f','fib'].map(k => `<div><div class="bl"><span>${LAB[k][1]}</span><span><b>${fmt(t[k])}</b> / ${fmt(T[k])} g</span></div>${bar(t[k], T[k], '#fff')}</div>`).join('')}</div>`;
+    <div class="bars">${heroBars().filter(k => LAB[k]).map(k => `<div><div class="bl"><span>${LAB[k][1]}</span><span><b>${fmt(t[k], t[k] < 10 ? 1 : 0)}</b>${T[k] != null ? ' / ' + fmt(T[k], 1) : ''} ${LAB[k][2]}</span></div>${bar(t[k], T[k], '#fff', LAB[k][4])}</div>`).join('')}</div>`;
   },
   wdelta() {
     const w = day().weight, p = prevWith(S.date, d => has(d.weight));
@@ -288,23 +310,23 @@ function vToday() {
   const sup = supps();
   return dateBar() + `<section class="hero" data-live="hero" aria-label="Today's calories and macros"></section>
   <div class="grid">
-    <section class="card"><h2>Weight</h2><div class="field">${numIn('in-weight', 'weight', d.weight, prevWith(S.date, x => has(x.weight))?.weight ?? '', 'class="numbig" aria-label="Weight in kilograms"')}<span class="unit">kg</span></div><p class="sub" data-live="wdelta"></p></section>
-    <section class="card"><h2>Water</h2><div data-live="water"></div>
-      <div class="rowbtns">${[250, 500, 750, 1000].map(ml => `<button class="btn ghost sm" data-a="water" data-v="${ml}">+${ml} ml</button>`).join('')}<button class="btn ghost sm" data-a="water" data-v="-250" aria-label="Remove 250 ml">−250</button></div></section>
-    <section class="card"><h2>Blood pressure</h2><div class="pair">
+    ${!shown('weight') ? '' : `<section class="card"><h2>Weight</h2><div class="field">${numIn('in-weight', 'weight', d.weight, prevWith(S.date, x => has(x.weight))?.weight ?? '', 'class="numbig" aria-label="Weight in kilograms"')}<span class="unit">kg</span></div><p class="sub" data-live="wdelta"></p></section>`}
+    ${!shown('water') ? '' : `<section class="card"><h2>Water</h2><div data-live="water"></div>
+      <div class="rowbtns">${[250, 500, 750, 1000].map(ml => `<button class="btn ghost sm" data-a="water" data-v="${ml}">+${ml} ml</button>`).join('')}<button class="btn ghost sm" data-a="water" data-v="-250" aria-label="Remove 250 ml">−250</button></div></section>`}
+    ${!shown('bp') ? '' : `<section class="card"><h2>Blood pressure</h2><div class="pair">
       <div><label for="in-sys">Systolic</label>${numIn('in-sys', 'bp|sys', d.bp?.sys, '120', 'inputmode="numeric"')}</div>
       <div><label for="in-dia">Diastolic</label>${numIn('in-dia', 'bp|dia', d.bp?.dia, '80', 'inputmode="numeric"')}</div>
-      <div><label for="in-pulse">Pulse (optional)</label>${numIn('in-pulse', 'bp|pulse', d.bp?.pulse, 'bpm', 'inputmode="numeric"')}</div></div></section>
-    <section class="card"><h2>Sleep <span class="sub">last night</span></h2><div class="pair times">
+      <div><label for="in-pulse">Pulse (optional)</label>${numIn('in-pulse', 'bp|pulse', d.bp?.pulse, 'bpm', 'inputmode="numeric"')}</div></div></section>`}
+    ${!shown('sleep') ? '' : `<section class="card"><h2>Sleep <span class="sub">last night</span></h2><div class="pair times">
       <div><label for="in-bed">Bedtime</label><input type="time" id="in-bed" data-k="sl|bed" value="${esc(sl.bed || '')}"></div>
       <div><label for="in-wake">Woke up</label><input type="time" id="in-wake" data-k="sl|wake" value="${esc(sl.wake || '')}"></div></div>
       <p class="sub" data-live="sleeph"></p>
       <div class="q" role="group" aria-label="Sleep quality, 1 to 5">${[1,2,3,4,5].map(n => `<button class="chip" data-a="q" data-v="${n}" aria-pressed="${sl.q === n}">${n}</button>`).join('')}</div>
-      <p class="sub">Quality: 1 awful · 5 great</p></section>
-    <section class="card"><div class="head"><h2>Supplements</h2>${sup.length ? `<button class="btn ghost sm" data-a="suppall">Tick all</button>` : ''}</div>
-      ${sup.length ? SLOTS.map(([slot, label]) => { const here = sup.filter(s => slotsOf(s).includes(slot)); return here.length ? `<p class="pdate" style="margin:12px 0 8px">${label}</p><div class="chips">${here.map(s => `<button class="chip" data-a="supp" data-id="${esc(s.id)}" data-s="${slot}" aria-pressed="${ticked(d, s, slot)}">${esc(s.name)}${s.dose ? `<small>${esc(s.dose)}</small>` : ''}</button>`).join('')}</div>` : ''; }).join('') : `<p class="empty">Add your supplements in Setup.</p>`}</section>
-    <section class="card"><h2>Training</h2><p style="font-size:20px;font-weight:600">${sp ? esc(sp.name) : 'No split set up'}</p><p class="sub" data-live="trcount"></p>
-      <div class="rowbtns"><a class="btn acc" href="#train">Log workout</a><a class="btn ghost" href="#food">Log food</a></div></section>
+      <p class="sub">Quality: 1 awful · 5 great</p></section>`}
+    ${!shown('supps') ? '' : `<section class="card"><div class="head"><h2>Supplements</h2>${sup.length ? `<button class="btn ghost sm" data-a="suppall">Tick all</button>` : ''}</div>
+      ${sup.length ? SLOTS.map(([slot, label]) => { const here = sup.filter(s => slotsOf(s).includes(slot)); return here.length ? `<p class="pdate" style="margin:12px 0 8px">${label}</p><div class="chips">${here.map(s => `<button class="chip" data-a="supp" data-id="${esc(s.id)}" data-s="${slot}" aria-pressed="${ticked(d, s, slot)}">${esc(s.name)}${s.dose ? `<small>${esc(s.dose)}</small>` : ''}</button>`).join('')}</div>` : ''; }).join('') : `<p class="empty">Add your supplements in Setup.</p>`}</section>`}
+    ${!shown('train') ? '' : `<section class="card"><h2>Training</h2><p style="font-size:20px;font-weight:600">${sp ? esc(sp.name) : 'No split set up'}</p><p class="sub" data-live="trcount"></p>
+      <div class="rowbtns"><a class="btn acc" href="#train">Log workout</a><a class="btn ghost" href="#food">Log food</a></div></section>`}
   </div>`;
 }
 
@@ -394,7 +416,14 @@ const thumb = i => { const p = allPhotos()[i]; return p ? `<button data-a="popen
 const inRange = () => { const from = S.range ? addDays(today(), -S.range) : ''; return days().filter(d => d.id >= from); };
 const pts = f => inRange().map(d => [d.id, f(d)]).filter(p => has(p[1])).map(p => [p[0], +p[1]]);
 const avg7 = w => w.map(([t]) => { const from = addDays(t, -6), s = w.filter(p => p[0] >= from && p[0] <= t); return [t, s.reduce((a, p) => a + p[1], 0) / s.length]; });
-const exStat = (d, f) => { const s = (d.tr?.ex?.[S.ex] || []).filter(x => x && has(x.kg) && has(x.reps) && +x.reps > 0); return s.length ? f(s) : null; };
+const exStat = (d, f) => { const s = exSets(d, S.ex).filter(x => x && has(x.kg) && has(x.reps) && +x.reps > 0); return s.length ? f(s) : null; };
+// total kg × reps of a session; plates count 40 kg (20 kg a side)
+const dayVol = d => Object.entries(d.tr?.ex || {}).reduce((a, [n, ss]) => a + (ss || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => b + x.kg * volKg(d.tr?.unit?.[n] || exUnit(n)) * x.reps, 0), 0);
+const HOME = [['weight', 'Weight'], ['water', 'Water'], ['bp', 'Blood pressure'], ['sleep', 'Sleep'], ['supps', 'Supplements'], ['train', 'Training']];
+const home = () => doc('settings/main')?.home || {};
+const shown = k => !(home().hide || []).includes(k);
+const heroBars = () => home().bars || ['p', 'c', 'f', 'fib'];
+const CHART_NEEDS = {weight: 'weight', bp: 'bp', sleep: 'sleep', sleepq: 'sleep', water: 'water'};
 const CHARTS = [
   ['weight', 'Body weight', 'kg', 1, () => { const w = pts(d => d.weight); return [{pts: w, color: 'var(--acc)', label: 'Daily'}, {pts: avg7(w), color: 'var(--mute)', thin: 1, label: '7-day average'}]; }],
   ['bp', 'Blood pressure', 'mmHg', 0, () => [{pts: pts(d => d.bp?.sys), color: 'var(--p)', label: 'Systolic'}, {pts: pts(d => d.bp?.dia), color: 'var(--f)', label: 'Diastolic'}, {pts: pts(d => d.bp?.pulse), color: 'var(--mute)', thin: 1, label: 'Pulse'}]],
@@ -405,23 +434,76 @@ const CHARTS = [
   ['macros', 'Protein, carbs and fat', 'g', 0, () => ['p', 'c', 'f'].map(k => ({pts: pts(d => { const t = totals(d.id); return t.kcal ? t[k] : null; }), color: `var(--${k})`, label: LAB[k][1]}))],
   ['meas', 'Measurement', 'in', 2, () => [{pts: pts(d => d.m?.[S.part]), color: 'var(--fib)', label: MEAS.find(m => m[0] === S.part)?.[1]}]],
   ['exkg', 'Top set', 'kg', 2, () => [{pts: pts(d => exStat(d, s => Math.max(...s.map(x => +x.kg)))), color: 'var(--acc)', label: 'Heaviest set'}, {pts: pts(d => exStat(d, s => Math.max(...s.map(x => x.kg * (1 + x.reps / 30))))), color: 'var(--mute)', thin: 1, label: 'Estimated 1-rep max'}]],
-  ['exvol', 'Volume', 'kg', 0, () => { const m = volKg(exUnit(S.ex)); return [{pts: pts(d => exStat(d, s => s.reduce((a, x) => a + x.kg * m * x.reps, 0))), color: 'var(--f)', label: 'kg × reps'}]; }],
+  ['vol', 'Workout volume', 'kg × reps', 0, () => { const sp = splitDays(); return sp.length ? sp.map((s, i) => ({pts: pts(d => d.tr?.day === s.id && hasSets(d) ? dayVol(d) : null), color: CAL_COLS[i % CAL_COLS.length], label: s.name})) : [{pts: [], color: 'var(--f)', label: ''}]; }, {merge: 1}],
 ];
+// ---------- muscles ----------
+const MUS = [['chest', 'Chest'], ['uback', 'Upper back'], ['lats', 'Lats'], ['fdelt', 'Front delts'], ['sdelt', 'Side delts'], ['rdelt', 'Rear delts'], ['bi', 'Biceps'], ['tri', 'Triceps'], ['fore', 'Forearms'],
+  ['quad', 'Quads'], ['ham', 'Hamstrings'], ['glute', 'Glutes'], ['add', 'Adductors'], ['calf', 'Calves'], ['abs', 'Abs']];
+const MUSL = Object.fromEntries(MUS);
+// first match wins, so specific names sit above general ones (leg curl before curl, shoulder press before press)
+const MUS_RULES = [
+  [/adduct/, 'add'], [/\babs?\b|crunch|plank|leg raise|sit ?up|ab wheel|rollout|hanging|\bcore\b/, 'abs'],
+  [/hip thrust|bridge|back ext|hyperext/, 'glute', ['ham']], [/glute|abduct/, 'glute'], [/calf|calves/, 'calf'],
+  [/leg curl|ham(string)? curl|nordic/, 'ham'], [/\brdl\b|romanian|stiff|good morning|deadlift/, 'ham', ['glute']],
+  [/lateral raise|side raise|lat raise|side delt|upright|y raise/, 'sdelt'], [/rear delt|reverse fly|reverse pec|face pull|\brear\b/, 'rdelt', ['uback']],
+  [/front raise|front delt/, 'fdelt'], [/leg ext/, 'quad'], [/squat|leg press|hack|lunge|step ?up|sissy|split/, 'quad', ['glute']],
+  [/tricep|pushdown|push down|skull|overhead ext|french|kickback|\bdips?\b|extension/, 'tri'],
+  [/pulldown|pull down|pull ?up|\bchin|pullover|\blats?\b/, 'lats', ['bi']], [/\brow|shrug/, 'uback', ['lats', 'bi']],
+  [/reverse.{0,8}curl|forearm|wrist/, 'fore', ['bi']], [/hammer/, 'bi', ['fore']], [/curl/, 'bi'],
+  [/shoulder press|overhead press|military|\bohp\b|arnold|delt.*press/, 'fdelt', ['tri']],
+  [/pec deck|\bfly|flye|crossover/, 'chest'], [/bench|chest|incline|decline|push ?up|press/, 'chest', ['fdelt', 'tri']],
+];
+const musAuto = n => { const x = nk(n).replace(/ /g, ' '), r = MUS_RULES.find(([re]) => re.test(x) || re.test(String(n).toLowerCase())); return r ? {m: r[1], s: r[2] || []} : null; };
+const musOf = n => doc('settings/main')?.mus?.[nk(n)] || musAuto(n);
+const musTxt = t => t?.m ? MUSL[t.m] + (t.s?.length ? ' · ½ ' + t.s.map(x => MUSL[x]).join(', ') : '') : 'No muscle set';
+const weekStart = dt => addDays(dt, -((parse(dt).getDay() + 6) % 7));
+// a set counts 1 for the main muscle and ½ for each secondary one
+function musSets(from, to) {
+  const c = {}, untagged = new Set();
+  for (const d of days()) if (d.id >= from && d.id <= to) for (const [n, a] of Object.entries(d.tr?.ex || {})) {
+    const k = (a || []).filter(logged).length; if (!k) continue;
+    const t = musOf(n); if (!t?.m) { untagged.add(n); continue; }
+    c[t.m] = (c[t.m] || 0) + k; for (const x of t.s || []) c[x] = (c[x] || 0) + k / 2;
+  }
+  return {c, untagged};
+}
+function vMuscles() {
+  const t = today(), ws = weekStart(t), now = musSets(ws, t), last = musSets(addDays(ws, -7), addDays(ws, -1)), four = musSets(addDays(ws, -28), addDays(ws, -1));
+  const rows = MUS.filter(([k]) => now.c[k] || last.c[k] || four.c[k]), max = Math.max(1, ...rows.map(([k]) => Math.max(now.c[k] || 0, four.c[k] / 4 || 0)));
+  const un = [...new Set([...now.untagged, ...last.untagged])];
+  return `<section class="card"><div class="head"><h2>Sets per muscle</h2><span class="sub">this week (Mon–Sun)</span></div>
+  ${rows.length ? `<div class="mus"><span class="h"></span><span class="h">This week</span><span class="h">Last week</span><span class="h">4-week avg</span>
+  ${rows.map(([k, l]) => `<span>${l}</span><b class="num">${fmt(now.c[k] || 0, 1)}</b><span class="num">${fmt(last.c[k] || 0, 1)}</span><span class="num">${fmt((four.c[k] || 0) / 4, 1)}</span>${bar(now.c[k] || 0, max, 'var(--acc)')}`).join('')}</div>
+  <p class="sub" style="margin-top:8px">A set counts 1 for the main muscle and ½ for a secondary one. Change which muscles an exercise works in Setup → Muscles.</p>` : '<p class="empty">Log a workout and your sets per muscle show here.</p>'}
+  ${un.length ? `<p class="sub"><b>Not counted (no muscle set):</b> ${un.map(esc).join(', ')}. <a href="#setup" style="color:inherit">Set them in Setup</a>.</p>` : ''}</section>`;
+}
+// micronutrients you're short on: average of the last 7 full days with food logged, ticked supplements included
+function vMissing() {
+  const T = tg(), ds = Array.from({length: 7}, (_, i) => totals(addDays(today(), -1 - i))).filter(x => x.kcal > 0);
+  const head = `<section class="card"><div class="head"><h2>Micronutrients you’re short on</h2></div>`;
+  if (!ds.length) return head + `<p class="empty">Log a few days of food and this shows which vitamins and minerals you’re missing.</p></section>`;
+  const rows = MIC.filter(([k]) => T[k]).map(([k, l, u, , lim]) => { const v = ds.reduce((a, x) => a + x[k], 0) / ds.length; return {k, l, u, lim, v, t: T[k], pct: v / T[k] * 100}; });
+  const bad = rows.filter(r => r.lim ? r.pct > 100 : r.pct < 100).sort((a, b) => (!!b.lim - !!a.lim) || a.pct - b.pct), ok = rows.length - bad.length;
+  return head + `<p class="sub">Daily average over the last ${ds.length === 1 ? 'day' : ds.length + ' days'} you logged food (not counting today), including ticked supplements.</p>
+  ${bad.map(r => `<div class="mrow"><span>${esc(r.l)}${r.lim ? ' <span class="sub">(over the limit)</span>' : ''}</span><span class="num">${fmt(r.v, r.v < 10 ? 1 : 0)} / ${fmt(r.t, 1)} ${r.u} · ${fmt(r.pct)}%</span>${bar(r.v, r.t, 'var(--c)', r.lim)}</div>`).join('') || '<p style="font-weight:600">You’re hitting every target. Nice.</p>'}
+  ${bad.length && ok ? `<p class="sub" style="margin-top:8px">${ok} other${ok > 1 ? 's' : ''} on target.</p>` : ''}</section>`;
+}
 function vTrends() {
   const names = exNames(); if (!names.includes(S.ex)) S.ex = names[0] || '';
   const card = ([key, title, unit, dp, fn, opt = {}]) => {
-    if (key === 'exkg') unit = exUnit(S.ex); if (key === 'exvol') unit = (volKg(exUnit(S.ex)) === 1 ? exUnit(S.ex) : 'kg') + ' × reps';
-    const ser = fn(), main_ = ser[0].pts, lastV = main_.at(-1), first = main_[0];
-    const delta = lastV && first && lastV !== first ? lastV[1] - first[1] : null;
+    if (key === 'exkg') unit = exUnit(S.ex);
+    const ser = fn(), main_ = opt.merge ? ser.flatMap(x => x.pts).sort((a, b) => a[0] < b[0] ? -1 : 1) : ser[0].pts, lastV = main_.at(-1), first = main_[0];
+    const delta = !opt.merge && lastV && first && lastV !== first ? lastV[1] - first[1] : null;
     const sel = key === 'meas' ? `<select id="tr-part" data-a="part" aria-label="Body part">${MEAS.map(([k, l]) => `<option value="${k}" ${k === S.part ? 'selected' : ''}>${l}</option>`).join('')}</select>`
-      : key === 'exkg' ? `<select id="tr-ex" data-a="exsel" aria-label="Exercise">${names.map(n => `<option ${n === S.ex ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '';
-    return `<section class="card"><div class="head"><h2>${title}${key === 'exvol' && S.ex ? ' · ' + esc(S.ex) : ''}</h2>${sel}</div>
+      : key === 'exkg' ? `<div class="exq"><input id="tr-exq" type="search" data-exq="1" value="${esc(S.ex)}" placeholder="Search exercises" autocomplete="off" aria-label="Exercise"><div class="results" id="res-exq" hidden></div></div>` : '';
+    return `<section class="card"><div class="head"><h2>${title}</h2>${sel}</div>
     <div class="stat"><span class="num">${lastV ? fmt(lastV[1], dp) : '–'}</span><span class="sub">${unit}${lastV ? ' · ' + fdate(lastV[0]) : ''}</span>${delta != null ? `<span class="sub">${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta), dp)} over this range</span>` : ''}</div>
     ${ser.length > 1 ? `<div class="legend">${ser.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>` : ''}
     <svg class="chart" data-chart="${key}" role="img" aria-label="${title} over time"></svg></section>`;
   };
   return `<h1>Trends</h1><div class="chips" role="group" aria-label="Time range">${[[30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year'], [0, 'All']].map(([v, l]) => `<button class="chip" data-a="range" data-v="${v}" aria-pressed="${S.range === v}">${l}</button>`).join('')}</div>
-  <div class="grid">${CHARTS.map(card).join('')}</div>`;
+  ${vMissing()}${vMuscles()}
+  <div class="grid">${CHARTS.filter(c => !CHART_NEEDS[c[0]] || shown(CHART_NEEDS[c[0]])).map(card).join('')}</div>`;
 }
 function plot(c, W, H) {
   const ss = c.series.filter(s => s.pts.length);
@@ -452,6 +534,9 @@ const chartRO = new ResizeObserver(() => S.tab === 'trends' && drawCharts()); ch
 function nutForm(path, o, prefix, note) {
   return `<div class="tgrid">${NUT.map(([k, l, u]) => `<div><label for="${esc(path)}-${k}">${l} (${u})</label>${numIn(`${path}-${k}`, prefix + k, get(o, prefix + k), '', '', path)}</div>`).join('')}</div>${note ? `<p class="sub">${note}</p>` : ''}`;
 }
+const suppNote = s => { if (Object.values(s.n || {}).some(has)) return ' · counts toward micros';
+  const a = autoN(s); if (a) return ` · counts as ${esc(LAB[a.k][1])} ${fmt(a.n[a.k], 1)} ${LAB[a.k][2]}${a.est ? ' (estimated: put the EPA+DHA from the label in the dose or Nutrients box)' : ''}`;
+  return SUPN.some(([re]) => re.test((s.name || '').toLowerCase())) ? ' · <b>not counted yet: put an amount like 25 µg or 500 mg in the dose</b>' : ''; };
 function vSetup() {
   const T = doc('settings/main')?.t || {}, sp = splitDays();
   const row = (path, o, title, sub, editKey, kind) => `<div class="frow"><div><b>${esc(title)}</b><p class="sub" style="margin:0">${sub}</p></div><button class="btn ghost sm" data-a="toggle" data-p="${esc(path)}">${S.edit === path ? 'Done' : 'Edit'}</button></div>
@@ -464,7 +549,7 @@ function vSetup() {
       <p class="sub" style="margin:0">With a serving size, you can log this food in servings as well as grams. Nutrients below are per 100 g, raw weight.${o.src ? ' Source: ' + esc(o.src) : ''}</p>${nutForm(path, o, '')}`}
       <button class="btn ghost warn" data-a="delitem" data-p="${esc(path)}">${twice('del' + path, 'Delete')}</button></div>` : ''}`;
   return `<h1>Setup</h1>
-  <div class="jump"><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-split">Split</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-foods">Foods</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-supps">Supplements</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-targets">Targets</a></div>
+  <div class="jump"><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-split">Split</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-foods">Foods</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-supps">Supplements</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-muscles">Muscles</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-targets">Targets</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-home">Today screen</a></div>
   <section class="card" id="s-split"><div class="head"><h2>Training split</h2><button class="btn sm" data-a="newday">+ Day</button></div>
   <p class="sub">Days run in this order. Train suggests the day after the last one you logged. Renaming an exercise starts a new history for it.</p>
   ${sp.map((s, si) => `<div class="sday"><div class="top">${txtIn('sp-' + s.id, 'name', s.name, 'Day name', 'split/' + s.id, 'style="font-weight:700"')}
@@ -482,7 +567,16 @@ function vSetup() {
   <section class="card" id="s-foods"><div class="head"><h2>Foods</h2><button class="btn sm" data-a="newfood">+ Food</button></div>
   ${foods().map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet.</p>`}</section>
   <section class="card" id="s-supps"><div class="head"><h2>Supplements</h2><button class="btn sm" data-a="newsupp">+ Supplement</button></div>
-  ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + (Object.keys(s.n || {}).length ? ' · counts toward micros' : ''), '', 'supp')).join('') || `<p class="empty">No supplements yet.</p>`}</section>
+  ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + suppNote(s), '', 'supp')).join('') || `<p class="empty">No supplements yet.</p>`}</section>
+  <section class="card" id="s-muscles"><h2>Muscles</h2><p class="sub">Which muscles each exercise works, for Trends → Sets per muscle. Guessed from the name; tap Edit to change one.</p>
+  ${exNames().map(n => { const own = doc('settings/main')?.mus?.[nk(n)], t = musOf(n), ed = S.edit === 'mus:' + n;
+    return `<div class="frow"><div><b>${esc(n)}</b><p class="sub" style="margin:0">${t?.m ? musTxt(t) : '<b>No muscle set: not counted</b>'}${own ? '' : t?.m ? ' (guessed)' : ''}</p></div><button class="btn ghost sm" data-a="musedit" data-n="${esc(n)}">${ed ? 'Done' : 'Edit'}</button></div>
+    ${ed ? `<div class="form"><div><label class="sub" for="mus-main">Main muscle (1 per set)</label><select id="mus-main" data-a="musmain" data-n="${esc(n)}"><option value="">None</option>${MUS.map(([k, l]) => `<option value="${k}" ${t?.m === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><p class="sub" style="margin:0 0 6px">Also works (½ per set)</p><div class="chips">${MUS.filter(([k]) => k !== t?.m).map(([k, l]) => `<button class="chip" data-a="mussec" data-n="${esc(n)}" data-m="${k}" aria-pressed="${!!t?.s?.includes(k)}">${l}</button>`).join('')}</div></div>
+      ${own ? `<button class="btn ghost sm" data-a="musauto" data-n="${esc(n)}">Back to the guess</button>` : ''}</div>` : ''}`; }).join('') || '<p class="empty">No exercises yet.</p>'}</section>
+  <section class="card" id="s-home"><h2>Today screen</h2><p class="sub">Only on this account, so each person can set up their own.</p>
+  <p class="pdate" style="margin:12px 0 8px">Cards to show</p><div class="chips">${HOME.map(([k, l]) => `<button class="chip" data-a="homecard" data-k="${k}" aria-pressed="${shown(k)}">${l}</button>`).join('')}</div>
+  <p class="pdate" style="margin:16px 0 8px">Bars under calories (in the order you tap them)</p><div class="chips">${[...MAC.slice(1), ...MIC].map(([k, l]) => `<button class="chip" data-a="homebar" data-k="${k}" aria-pressed="${heroBars().includes(k)}">${l}</button>`).join('')}</div></section>
   <section class="card" id="s-targets"><h2>Daily targets</h2>
   <div class="tgrid">${[...MAC.slice(0, 5), ['water', 'Water', 'ml', 4000]].map(([k, l, u, d]) => `<div><label for="t-${k}">${l} (${u})</label>${numIn('t-' + k, 't|' + k, T[k], d, '', 'settings/main')}</div>`).join('')}</div>
   <details><summary>Micronutrient targets</summary><div class="tgrid">${MIC.map(([k, l, u, d]) => `<div><label for="t-${k}">${l} (${u})</label>${numIn('t-' + k, 't|' + k, T[k], d, '', 'settings/main')}</div>`).join('')}</div>
@@ -597,6 +691,14 @@ const A = {
   range(ds) { S.range = +ds.v; render(); },
   part(ds, el) { S.part = el.value; render(); },
   exsel(ds, el) { S.ex = el.value; render(); },
+  musedit(ds) { S.edit = S.edit === 'mus:' + ds.n ? null : 'mus:' + ds.n; render(); },
+  // picking a main muscle drops the guessed secondaries
+  musmain(ds, el) { const cur = doc('settings/main')?.mus?.[nk(ds.n)] || {s: []}; edit('settings/main', o => { (o.mus ||= {})[nk(ds.n)] = {m: el.value, s: (cur.s || []).filter(x => x !== el.value)}; }) && render(); },
+  mussec(ds) { const cur = musOf(ds.n) || {m: '', s: []}; edit('settings/main', o => { const s = cur.s || []; (o.mus ||= {})[nk(ds.n)] = {m: cur.m || '', s: s.includes(ds.m) ? s.filter(x => x !== ds.m) : [...s, ds.m]}; }) && render(); },
+  musauto(ds) { edit('settings/main', o => { delete o.mus?.[nk(ds.n)]; }) && render(); },
+  homecard(ds) { edit('settings/main', o => { const h = (o.home ||= {}), x = h.hide || []; h.hide = x.includes(ds.k) ? x.filter(k => k !== ds.k) : [...x, ds.k]; }) && render(); },
+  homebar(ds) { const b = heroBars(); edit('settings/main', o => { (o.home ||= {}).bars = b.includes(ds.k) ? b.filter(k => k !== ds.k) : [...b, ds.k]; }) && render(); },
+  expick(ds) { S.ex = ds.v; document.activeElement?.blur(); render(); },
   jump(ds, el) { document.getElementById(ds.j)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); },
   toggle(ds) { S.edit = S.edit === ds.p ? null : ds.p; render(); },
   delitem(ds) { confirm2('del' + ds.p, () => { del(ds.p); if (S.edit === ds.p) S.edit = null; }); },
@@ -635,13 +737,18 @@ const showRes = el => { const m = el.dataset.search, box = $('#res-' + m), q = e
   const fs = foods().filter(f => (f.name || '').toLowerCase().includes(q)).slice(0, 8);
   box.innerHTML = fs.map(f => `<button class="res" data-a="addfood" data-m="${m}" data-id="${esc(f.id)}">${esc(f.name)}${+f.serv ? `<small>${esc(servLabel(f))}</small>` : ''}</button>`).join('') || `<p class="empty">No match. Add it in Setup → Foods.</p>`;
   box.hidden = false; };
-main.addEventListener('focusin', e => { if (e.target.dataset?.search) showRes(e.target); });
+main.addEventListener('focusin', e => { if (e.target.dataset?.search) showRes(e.target); if (e.target.dataset?.exq) { e.target.select(); showExq(e.target); } });
+const showExq = el => { const q = el.value.trim().toLowerCase(), all = exNames(), ns = q && q !== S.ex.toLowerCase() ? all.filter(n => n.toLowerCase().includes(q)) : all;
+  $('#res-exq').innerHTML = ns.slice(0, 12).map(n => `<button class="res" data-a="expick" data-v="${esc(n)}">${esc(n)}</button>`).join('') || '<p class="empty">No exercise by that name.</p>'; $('#res-exq').hidden = false; };
+main.addEventListener('focusout', e => { if (e.target.dataset?.exq) setTimeout(() => { const b = $('#res-exq'); if (b && document.activeElement !== e.target) b.hidden = true; }, 250); });
 main.addEventListener('focusout', e => { const el = e.target; if (el.dataset?.search) setTimeout(() => { if (document.activeElement !== el) { const b = $('#res-' + el.dataset.search); if (b) b.hidden = true; } }, 250); });
+main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.exq) { e.preventDefault(); $('#res-exq .res')?.click(); } });
 main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'swapin') { e.preventDefault(); e.target.closest('.addrow').querySelector('[data-a=swapok]').click(); } });
 main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.search) { e.preventDefault(); $('#res-' + e.target.dataset.search + ' .res')?.click(); } });
 main.addEventListener('mousedown', e => { if (e.target.closest('.res')) e.preventDefault(); });
 main.addEventListener('input', e => {
   if (e.target.dataset.search) return showRes(e.target);
+  if (e.target.dataset.exq) return showExq(e.target);
   const el = e.target, k = el.dataset.k; if (!k) return;
   const path = el.dataset.doc || dayP();
   let v = el.value;
