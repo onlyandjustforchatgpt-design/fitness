@@ -727,6 +727,22 @@ function connect() {
   });
   render();
 }
+// auto-update: home-screen apps keep a stale copy, so on open and on return compare this page's code with the live one
+// (ignoring cache) and reload once when it differs. Never reloads mid-typing or mid-drag.
+{
+  const code = d => { let h = 0; for (const c of [...d.querySelectorAll('style, script:not([src])')].map(e => e.textContent).join('\n')) h = (h * 31 + c.charCodeAt(0)) | 0; return String(h); };
+  const mine = code(document); let last = 0;
+  const check = async () => {
+    if (Date.now() - last < 30e3) return; last = Date.now();
+    try {
+      const r = await fetch(location.pathname + '?u=' + Date.now(), {cache: 'no-store'}); if (!r.ok) return;
+      const live = code(new DOMParser().parseFromString(await r.text(), 'text/html'));
+      if (live === mine || typing() || sessionStorage.upd === live) return; // the guard stops a reload loop if the reload still serves the old copy
+      sessionStorage.upd = live; location.reload();
+    } catch {}
+  };
+  check(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+}
 }
 </script>
 </body>
