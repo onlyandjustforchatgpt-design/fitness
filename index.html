@@ -54,7 +54,8 @@ input,select,button,textarea{font:inherit;color:inherit}
 input,select{font-size:16px;background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;min-height:46px;width:100%}
 /* iOS Safari gives time inputs a fixed native width that overflows narrow grids */
 input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left}
-input[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=time]::-webkit-date-and-time-value{text-align:left;margin:0;min-width:0}
+.times{grid-template-columns:repeat(2,minmax(0,1fr))}.times>div{min-width:0;overflow:hidden}
 input::placeholder{color:var(--mute);opacity:.7}
 :focus-visible{outline:2.5px solid var(--acc);outline-offset:2px}
 input:focus{border-color:var(--acc);outline:0}
@@ -270,7 +271,7 @@ function vToday() {
       <div><label for="in-sys">Systolic</label>${numIn('in-sys', 'bp|sys', d.bp?.sys, '120', 'inputmode="numeric"')}</div>
       <div><label for="in-dia">Diastolic</label>${numIn('in-dia', 'bp|dia', d.bp?.dia, '80', 'inputmode="numeric"')}</div>
       <div><label for="in-pulse">Pulse (optional)</label>${numIn('in-pulse', 'bp|pulse', d.bp?.pulse, 'bpm', 'inputmode="numeric"')}</div></div></section>
-    <section class="card"><h2>Sleep <span class="sub">last night</span></h2><div class="pair">
+    <section class="card"><h2>Sleep <span class="sub">last night</span></h2><div class="pair times">
       <div><label for="in-bed">Bedtime</label><input type="time" id="in-bed" data-k="sl|bed" value="${esc(sl.bed || '')}"></div>
       <div><label for="in-wake">Woke up</label><input type="time" id="in-wake" data-k="sl|wake" value="${esc(sl.wake || '')}"></div></div>
       <p class="sub" data-live="sleeph"></p>
