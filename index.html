@@ -273,6 +273,8 @@ const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).r
 const setsFmt = sets => (sets || []).filter(s => s && (has(s.kg) || has(s.reps) || s.done)).map(s => s.done ? '✓' : `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
 
 // ---------- bits ----------
+// red at 0% → orange → yellow → green at 100% of target (curved so it only looks green near the target); limits (sodium) stay green until over
+const prog = (v, t, lim) => lim ? 'hsl(140 60% 45%)' : `hsl(${Math.round(Math.min(1, t ? v / t : 0) ** 1.8 * 140)} 70% ${Math.min(1, t ? v / t : 0) >= 1 ? 45 : 52}%)`;
 const bar = (v, t, color, limit) => `<div class="track"><i style="width:${t ? Math.min(100, v / t * 100) : 0}%;background:${limit && v > t ? 'var(--p)' : color}"></i></div>`;
 const numIn = (id, k, v, ph = '', extra = '', path) => `<input id="${id}" ${path ? `data-doc="${esc(path)}"` : ''} data-k="${esc(k)}" data-t="n" inputmode="decimal" autocomplete="off" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra}>`;
 const txtIn = (id, k, v, ph = '', path, extra = '') => `<input id="${id}" ${path ? `data-doc="${esc(path)}"` : ''} data-k="${esc(k)}" autocomplete="off" value="${esc(v ?? '')}" placeholder="${esc(ph)}" ${extra}>`;
@@ -305,9 +307,9 @@ const LIVE = {
   itemk(m, i) { const it = day().meals?.[m]?.[i], n = itemN(it); return `${has(it?.s) ? fmt(grams(it)) + ' g · ' : ''}${fmt(n.kcal)} kcal · ${fmt(n.p, 1)} g protein`; },
   micros() {
     const t = totals(S.date), T = tg();
-    return [...MAC.slice(5), ...MIC].map(([k, l, u, , lim]) => `<div class="mrow"><span>${l}${lim ? ' <span class="sub">(limit)</span>' : ''}</span><span class="num">${fmt(t[k], t[k] < 10 ? 1 : 0)}${T[k] != null ? ' / ' + fmt(T[k], 1) : ''} ${u}</span>${T[k] != null ? bar(t[k], T[k], 'var(--f)', lim) : ''}</div>`).join('');
+    return [...MAC.slice(5), ...MIC].map(([k, l, u, , lim]) => `<div class="mrow"><span>${l}${lim ? ' <span class="sub">(limit)</span>' : ''}</span><span class="num">${fmt(t[k], t[k] < 10 ? 1 : 0)}${T[k] != null ? ' / ' + fmt(T[k], 1) : ''} ${u}</span>${T[k] != null ? bar(t[k], T[k], prog(t[k], T[k], lim), lim) : ''}</div>`).join('');
   },
-  water() { const w = day().water || 0, T = tg().water; return `<div class="bl"><span><b class="num" style="font-size:30px">${fmt(w / 1000, 2)}</b> L</span><span class="sub">of ${fmt(T / 1000, 1)} L</span></div>${bar(w, T, 'var(--f)')}`; },
+  water() { const w = day().water || 0, T = tg().water; return `<div class="bl"><span><b class="num" style="font-size:30px">${fmt(w / 1000, 2)}</b> L</span><span class="sub">of ${fmt(T / 1000, 1)} L</span></div>${bar(w, T, prog(w, T))}`; },
   trcount() { const n = Object.values(day().tr?.ex || {}).flat().filter(s => s && (has(s.kg) || has(s.reps) || s.done)).length; return n ? `${n} set${n > 1 ? 's' : ''} logged` : 'Nothing logged yet'; },
 };
 function live() { document.querySelectorAll('[data-live]').forEach(el => { const [n, ...a] = el.dataset.live.split(':'); const h = LIVE[n]?.(...a); if (h != null) el.innerHTML = h; }); }
@@ -497,7 +499,7 @@ function vMissing() {
   const rows = MIC.filter(([k]) => T[k]).map(([k, l, u, , lim]) => { const v = ds.reduce((a, x) => a + x[k], 0) / ds.length; return {k, l, u, lim, v, t: T[k], pct: v / T[k] * 100}; });
   const bad = rows.filter(r => r.lim ? r.pct > 100 : r.pct < 100).sort((a, b) => (!!b.lim - !!a.lim) || a.pct - b.pct), ok = rows.length - bad.length;
   return head + `<p class="sub">Daily average over the last ${ds.length === 1 ? 'day' : ds.length + ' days'} you logged food (not counting today), including ticked supplements.</p>
-  ${bad.map(r => `<div class="mrow"><span>${esc(r.l)}${r.lim ? ' <span class="sub">(over the limit)</span>' : ''}</span><span class="num">${fmt(r.v, r.v < 10 ? 1 : 0)} / ${fmt(r.t, 1)} ${r.u} · ${fmt(r.pct)}%</span>${bar(r.v, r.t, 'var(--c)', r.lim)}</div>`).join('') || '<p style="font-weight:600">You’re hitting every target. Nice.</p>'}
+  ${bad.map(r => `<div class="mrow"><span>${esc(r.l)}${r.lim ? ' <span class="sub">(over the limit)</span>' : ''}</span><span class="num">${fmt(r.v, r.v < 10 ? 1 : 0)} / ${fmt(r.t, 1)} ${r.u} · ${fmt(r.pct)}%</span>${bar(r.v, r.t, prog(r.v, r.t, r.lim), r.lim)}</div>`).join('') || '<p style="font-weight:600">You’re hitting every target. Nice.</p>'}
   ${bad.length && ok ? `<p class="sub" style="margin-top:8px">${ok} other${ok > 1 ? 's' : ''} on target.</p>` : ''}</section>`;
 }
 function vTrends() {
