@@ -83,6 +83,7 @@ input:focus{border-color:var(--acc);outline:0}
 .addrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.addrow input{flex:1 1 200px}
 .results{display:grid;gap:4px;margin-top:6px}.results[hidden]{display:none}
 .mus{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:4px 14px;align-items:center;font-size:15px}.mus .h{font-size:12px;color:var(--mute);text-align:right}.mus .num{text-align:right;font:600 16px Barlow,sans-serif}.mus span.num{color:var(--mute);font-weight:500}.mus .track{grid-column:1/-1;height:5px;margin-bottom:6px}
+.chips.tsec{margin-bottom:10px}.chips.tsec .chip{flex:1;justify-content:center;font-size:17px;font-weight:700}
 .exq{flex:1 1 100%}.exq input{width:100%}.exq .results{max-height:300px;overflow:auto}
 .res{display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:44px;padding:8px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer;font-weight:500}.res small{color:var(--mute);font-size:13px}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
@@ -424,6 +425,7 @@ const HOME = [['weight', 'Weight'], ['water', 'Water'], ['bp', 'Blood pressure']
 const home = () => doc('settings/main')?.home || {};
 const shown = k => !(home().hide || []).includes(k);
 const heroBars = () => home().bars || ['p', 'c', 'f', 'fib'];
+const TSEC = {food: ['missing', 'kcal', 'macros', 'water'], train: ['muscles', 'exkg', 'vol'], body: ['weight', 'meas', 'bp', 'sleep', 'sleepq']};
 const CHART_NEEDS = {weight: 'weight', bp: 'bp', sleep: 'sleep', sleepq: 'sleep', water: 'water'};
 const CHARTS = [
   ['weight', 'Body weight', 'kg', 1, () => { const w = pts(d => d.weight); return [{pts: w, color: 'var(--acc)', label: 'Daily'}, {pts: avg7(w), color: 'var(--mute)', thin: 1, label: '7-day average'}]; }],
@@ -502,9 +504,11 @@ function vTrends() {
     ${ser.length > 1 ? `<div class="legend">${ser.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>` : ''}
     <svg class="chart" data-chart="${key}" role="img" aria-label="${title} over time"></svg></section>`;
   };
-  return `<h1>Trends</h1><div class="chips" role="group" aria-label="Time range">${[[30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year'], [0, 'All']].map(([v, l]) => `<button class="chip" data-a="range" data-v="${v}" aria-pressed="${S.range === v}">${l}</button>`).join('')}</div>
-  ${vMissing()}${vMuscles()}
-  <div class="grid">${CHARTS.filter(c => !CHART_NEEDS[c[0]] || shown(CHART_NEEDS[c[0]])).map(card).join('')}</div>`;
+  const sec = S.tsec || 'food', inSec = k => TSEC[sec].includes(k);
+  return `<h1>Trends</h1><div class="chips tsec" role="group" aria-label="Section">${[['food', 'Food'], ['train', 'Training'], ['body', 'Body']].map(([k, l]) => `<button class="chip" data-a="tsec" data-v="${k}" aria-pressed="${sec === k}">${l}</button>`).join('')}</div>
+  <div class="chips" role="group" aria-label="Time range">${[[30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year'], [0, 'All']].map(([v, l]) => `<button class="chip" data-a="range" data-v="${v}" aria-pressed="${S.range === v}">${l}</button>`).join('')}</div>
+  ${inSec('missing') ? vMissing() : ''}${inSec('muscles') ? vMuscles() : ''}
+  <div class="grid">${CHARTS.filter(c => inSec(c[0]) && (!CHART_NEEDS[c[0]] || shown(CHART_NEEDS[c[0]]))).map(card).join('')}</div>`;
 }
 function plot(c, W, H) {
   const ss = c.series.filter(s => s.pts.length);
@@ -690,6 +694,7 @@ const A = {
     confirm2('pdel', () => { if (edit(dayP(p.date), o => { o.photos = (o.photos || []).filter(x => x !== p.id); })) { assets?.delete(p.id).catch(() => {}); S.pv = allPhotos().length ? Math.min(S.pv, allPhotos().length - 1) : null; } });
   },
   range(ds) { S.range = +ds.v; render(); },
+  tsec(ds) { S.tsec = ds.v; render(); scrollTo(0, 0); },
   part(ds, el) { S.part = el.value; render(); },
   exsel(ds, el) { S.ex = el.value; render(); },
   musedit(ds) { S.edit = S.edit === 'mus:' + ds.n ? null : 'mus:' + ds.n; render(); },
