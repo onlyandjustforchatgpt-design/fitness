@@ -215,9 +215,18 @@ function flush(path) {
   if (!db) { dirty.delete(path); return; }
   chains[path] = (chains[path] || Promise.resolve())
     .then(() => data ? db.doc(path).set(data) : db.doc(path).delete())
-    .catch(e => toast(e?.code === 'quota_exceeded' ? 'Storage is full — nothing new saves.' : 'Couldn’t save — check your connection.'))
+    .then(() => { if (failed.delete(path) && !failed.size) toast('Saved'); })
+    .catch(e => {
+      // keep it marked unsaved and retry (5 s, 10 s … up to 1 min), so a reload never replaces it with the server copy
+      const n = (failed.get(path) || 0) + 1; failed.set(path, n);
+      if (n === 1) toast(e?.code === 'quota_exceeded' ? 'Storage is full — nothing new saves.' : 'Couldn’t save — no connection? It will keep trying.');
+      if (dirty.get(path) === tok) dirty.set(path, setTimeout(() => flush(path), Math.min(60e3, 5e3 * n)));
+    })
     .finally(() => { if (dirty.get(path) === tok) dirty.delete(path); });
 }
+const failed = new Map();
+// back online: retry everything still waiting straight away
+addEventListener('online', () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } });
 addEventListener('pagehide', () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } });
 
 // ---------- derived ----------
@@ -884,7 +893,7 @@ const emit = () => subs.forEach(([col, cb]) => cb({metadata: {fromCache: false},
 async function loadAll() {
   const rows = [];
   for (let from = 0; ; from += 1000) {
-    const {data, error} = await sb.from('docs').select('path,data').range(from, from + 999);
+    const {data, error} = await sb.from('docs').select('path,data').order('path').range(from, from + 999); // a fixed order, or pages can skip or repeat rows
     if (error) throw error; rows.push(...data); if (data.length < 1000) break;
   }
   cache.clear(); rows.forEach(r => cache.set(r.path, r.data)); emit();
@@ -935,7 +944,8 @@ function connect() {
     emit();
   }).subscribe();
   // phones pause background tabs: refresh whenever the app comes back to the front
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadAll().then(() => { S.err = ''; }).catch(fail); });
+  // edits wait until that reload lands, so a stale copy of a day can't be saved over what another device added meanwhile
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.ready = false; loadAll().then(() => { S.err = ''; }).catch(e => { S.ready = true; fail(e); }); } });
 }
 {
   const [t, sub = null] = location.hash.slice(1).split('/'); S.tab = VIEWS.includes(t) ? t : 'today'; S.sset = sub;
