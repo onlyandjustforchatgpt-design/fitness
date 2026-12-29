@@ -77,9 +77,9 @@ input:focus{border-color:var(--acc);outline:0}
 .q{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:10px}
 .q .chip{padding:0}
 .meal .head span{color:var(--mute);font-size:15px}
-.item{display:grid;grid-template-columns:minmax(0,1fr) 84px 40px;align-items:center;gap:4px 8px;padding:8px 0;border-top:1px solid var(--line)}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center;gap:4px 8px;padding:8px 0;border-top:1px solid var(--line)}
 .item .fn{font-weight:600}.item .ik{grid-column:1;color:var(--mute);font-size:14px;margin-top:-6px}
-.item input{text-align:right;grid-row:span 2}.item .x{grid-row:span 2}
+.item input{text-align:right;width:76px}.item .field{grid-row:span 2}.item .x{grid-row:span 2}
 .addrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.addrow select{flex:1 1 200px}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .mrow .track{grid-column:1/-1;height:6px}
@@ -200,13 +200,15 @@ function flush(path) {
 addEventListener('pagehide', () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } });
 
 // ---------- derived ----------
+const grams = it => { const f = doc('foods/' + it?.food); return it && has(it.s) && +f?.serv ? it.s * f.serv : +it?.g || 0; };
+const servLabel = f => f?.servName || 'serving';
 function totals(dt) {
   const d = day(dt), t = Object.fromEntries(NUT.map(([k]) => [k, 0]));
-  for (const [m] of MEALS) for (const it of d.meals?.[m] || []) { const f = doc('foods/' + it?.food); if (f) for (const [k] of NUT) t[k] += (+f[k] || 0) * (+it.g || 0) / 100; }
+  for (const [m] of MEALS) for (const it of d.meals?.[m] || []) { const f = doc('foods/' + it?.food); if (f) for (const [k] of NUT) t[k] += (+f[k] || 0) * grams(it) / 100; }
   for (const [key, on] of Object.entries(d.supps || {})) { const s = on && doc('supps/' + key.split('@')[0]); if (s) for (const [k] of NUT) t[k] += +s.n?.[k] || 0; }
   return t;
 }
-const itemN = it => { const f = doc('foods/' + it?.food) || {}; const r = (+it?.g || 0) / 100; return {kcal: (+f.kcal || 0) * r, p: (+f.p || 0) * r}; };
+const itemN = it => { const f = doc('foods/' + it?.food) || {}; const r = grams(it) / 100; return {kcal: (+f.kcal || 0) * r, p: (+f.p || 0) * r}; };
 const sleepMin = d => { const b = d.sl?.bed, w = d.sl?.wake; if (!b || !w) return null; const [bh, bm] = b.split(':').map(Number), [wh, wm] = w.split(':').map(Number); let m = wh * 60 + wm - (bh * 60 + bm); if (m < 0) m += 1440; return m; };
 const hasSets = d => Object.values(d.tr?.ex || {}).some(a => a?.some(s => s && (has(s.kg) || has(s.reps))));
 function chosenSplit(dt = S.date) {
@@ -252,7 +254,7 @@ const LIVE = {
   },
   sleeph() { const m = sleepMin(day()); return m == null ? 'Enter bed and wake time' : `<b>${Math.floor(m / 60)} h ${m % 60} min</b> asleep`; },
   mealk(m) { return fmt((day().meals?.[m] || []).reduce((a, it) => a + itemN(it).kcal, 0)) + ' kcal'; },
-  itemk(m, i) { const n = itemN(day().meals?.[m]?.[i]); return `${fmt(n.kcal)} kcal · ${fmt(n.p, 1)} g protein`; },
+  itemk(m, i) { const it = day().meals?.[m]?.[i], n = itemN(it); return `${has(it?.s) ? fmt(grams(it)) + ' g · ' : ''}${fmt(n.kcal)} kcal · ${fmt(n.p, 1)} g protein`; },
   micros() {
     const t = totals(S.date), T = tg();
     return [...MAC.slice(5), ...MIC].map(([k, l, u, , lim]) => `<div class="mrow"><span>${l}${lim ? ' <span class="sub">(limit)</span>' : ''}</span><span class="num">${fmt(t[k], t[k] < 10 ? 1 : 0)}${T[k] != null ? ' / ' + fmt(T[k], 1) : ''} ${u}</span>${T[k] != null ? bar(t[k], T[k], 'var(--f)', lim) : ''}</div>`).join('');
@@ -298,7 +300,7 @@ function vFood() {
     const items = d.meals?.[m] || [];
     return `<section class="card meal"><div class="head"><h2>${label}</h2><span data-live="mealk:${m}"></span></div>
     ${items.map((it, i) => `<div class="item"><span class="fn">${esc(doc('foods/' + it?.food)?.name || 'Deleted food')}</span>
-      <div class="field">${numIn(`g-${m}-${i}`, `meals|${m}|${i}|g`, it?.g, 'g', `aria-label="Grams"`)}</div>
+      <div class="field">${(() => { const f = doc('foods/' + it?.food), sv = has(it?.s) && +f?.serv; return numIn(`g-${m}-${i}`, `meals|${m}|${i}|${sv ? 's' : 'g'}`, sv ? it.s : it?.g, sv ? servLabel(f) : 'g', `aria-label="${sv ? 'Servings' : 'Grams'}"`) + (+f?.serv ? `<button class="btn ghost sm" data-a="unit" data-m="${m}" data-i="${i}" aria-label="Switch between grams and servings" style="padding:0 8px;min-width:44px">${sv ? esc(servLabel(f)) : 'g'}</button>` : ''); })()}</div>
       <button class="x" data-a="rmitem" data-m="${m}" data-i="${i}" aria-label="Remove">×</button>
       <span class="ik" data-live="itemk:${m}:${i}"></span></div>`).join('')}
     <div class="addrow"><select id="add-${m}" data-a="additem" data-m="${m}" aria-label="Add food to ${label}"><option value="">+ Add food (raw weight)</option>${opts}</select>
@@ -416,7 +418,8 @@ function vSetup() {
       ${kind === 'supp' ? `<div><label class="sub" for="${esc(path)}-dose">Dose</label>${txtIn(path + '-dose', 'dose', o.dose, 'e.g. 2 capsules, 25 µg', path)}</div>
         <div><p class="sub" style="margin:0 0 6px">When you take it</p><div class="chips">${SLOTS.map(([sl, l]) => `<button class="chip" data-a="suppslot" data-p="${esc(path)}" data-s="${sl}" aria-pressed="${slotsOf(o).includes(sl)}">${l}</button>`).join('')}</div></div>
         <details ${Object.keys(o.n || {}).length ? 'open' : ''}><summary>Nutrients per dose (optional)</summary>${nutForm(path, o, 'n|', 'Each tick adds these amounts to your micronutrient totals, so taking it morning and night counts twice. Read them off the bottle label.')}</details>`
-      : `<p class="sub" style="margin:0">Per 100 g, raw weight.${o.src ? ' Source: ' + esc(o.src) : ''}</p>${nutForm(path, o, '')}`}
+      : `<div class="tgrid"><div><label class="sub" for="${esc(path)}-serv">Serving size (g)</label>${numIn(path + '-serv', 'serv', o.serv, 'e.g. 42', '', path)}</div><div><label class="sub" for="${esc(path)}-sn">Serving name</label>${txtIn(path + '-sn', 'servName', o.servName, 'e.g. bar, egg, can', path)}</div></div>
+      <p class="sub" style="margin:0">With a serving size, you can log this food in servings as well as grams. Nutrients below are per 100 g, raw weight.${o.src ? ' Source: ' + esc(o.src) : ''}</p>${nutForm(path, o, '')}`}
       <button class="btn ghost warn" data-a="delitem" data-p="${esc(path)}">${twice('del' + path, 'Delete')}</button></div>` : ''}`;
   return `<h1>Setup</h1>
   <div class="jump"><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-split">Split</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-foods">Foods</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-supps">Supplements</a><a class="chip btn ghost" href="#setup" data-a="jump" data-j="s-targets">Targets</a></div>
@@ -482,9 +485,10 @@ const A = {
   suppslot(ds) { edit(ds.p, o => { const cur = slotsOf(o); o.slots = cur.includes(ds.s) ? cur.filter(x => x !== ds.s) : SLOTS.map(x => x[0]).filter(x => x === ds.s || cur.includes(x)); if (!o.slots.length) o.slots = [ds.s]; }) && render(); },
   additem(ds, el) {
     const id = el.value; if (!id) return;
-    if (!sday(o => { ((o.meals ||= {})[ds.m] ||= []).push({food: id, g: lastGrams(id)}); })) { el.value = ''; return; }
+    if (!sday(o => { ((o.meals ||= {})[ds.m] ||= []).push(+doc('foods/' + id)?.serv ? {food: id, s: 1} : {food: id, g: lastGrams(id)}); })) { el.value = ''; return; }
     const inp = $(`#g-${ds.m}-${day().meals[ds.m].length - 1}`); inp?.focus(); inp?.select();
   },
+  unit(ds) { sday(o => { const it = o.meals[ds.m][+ds.i], f = doc('foods/' + it.food); if (has(it.s)) { it.g = Math.round(it.s * f.serv); delete it.s; } else { it.s = Math.round((+it.g || f.serv) / f.serv * 4) / 4 || 1; delete it.g; } }); },
   rmitem(ds) { sday(o => { o.meals?.[ds.m]?.splice(+ds.i, 1); }); },
   copymeal(ds) { const y = day(addDays(S.date, -1)); sday(o => { (o.meals ||= {})[ds.m] = structuredClone(y.meals[ds.m]); }); },
   copyday() {
