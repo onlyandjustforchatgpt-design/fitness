@@ -579,7 +579,7 @@ function vSetup() {
       <button class="x" data-a="rmex" data-id="${esc(s.id)}" data-i="${i}" aria-label="Remove exercise">×</button></div>`).join('')}
     <button class="btn ghost sm" style="margin-top:8px" data-a="addsex" data-id="${esc(s.id)}">+ Exercise</button></div>`).join('') || `<p class="empty">No days yet. Add your first training day.</p>`}</section>`,
   foods: `<section class="card" id="s-foods"><div class="head"><h2>Foods</h2><button class="btn sm" data-a="newfood">+ Food</button></div>
-  ${foods().map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet.</p>`}</section>`,
+  ${[...foods()].sort((a, b) => ('foods/' + b.id === S.fresh) - ('foods/' + a.id === S.fresh)).map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet.</p>`}</section>`,
   supps: `<section class="card" id="s-supps"><div class="head"><h2>Supplements</h2><button class="btn sm" data-a="newsupp">+ Supplement</button></div>
   ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + suppNote(s), '', 'supp')).join('') || `<p class="empty">No supplements yet.</p>`}</section>`,
   muscles: `<section class="card" id="s-muscles"><h2>Muscles</h2><p class="sub">Which muscles each exercise works, for Trends → Sets per muscle. Guessed from the name; tap Edit to change one.</p>
@@ -727,9 +727,10 @@ const A = {
   homebar(ds) { const b = heroBars(); edit('settings/main', o => { (o.home ||= {}).bars = b.includes(ds.k) ? b.filter(k => k !== ds.k) : [...b, ds.k]; }) && render(); },
   expick(ds) { S.ex = ds.v; document.activeElement?.blur(); render(); },
   jump(ds, el) { document.getElementById(ds.j)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); },
-  toggle(ds) { S.edit = S.edit === ds.p ? null : ds.p; render(); },
+  toggle(ds) { S.edit = S.edit === ds.p ? null : ds.p; if (S.edit !== S.fresh) S.fresh = null; render(); },
   delitem(ds) { confirm2('del' + ds.p, () => { del(ds.p); if (S.edit === ds.p) S.edit = null; }); },
-  newfood() { const p = 'foods/' + rid(); if (edit(p, o => { o.name = 'New food'; })) { S.edit = p; render(); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
+  // a new food stays at the top of the list until you tap Done, then it sorts alphabetically
+  newfood() { const p = 'foods/' + rid(); if (edit(p, o => { o.name = 'New food'; })) { S.edit = S.fresh = p; render(); scrollTo(0, 0); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
   newsupp() { const p = 'supps/' + rid(); if (edit(p, o => { o.name = 'New supplement'; o.order = Math.max(0, ...supps().map(s => s.order ?? 0)) + 1; })) { S.edit = p; render(); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
   newday() { const sp = splitDays(), id = rid(); edit('split/' + id, o => { o.name = 'Day ' + (sp.length + 1); o.order = Math.max(0, ...sp.map(s => s.order ?? 0)) + 1; o.ex = []; }) && render(); },
   mvday(ds) {
