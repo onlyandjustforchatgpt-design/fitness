@@ -92,6 +92,11 @@ input:focus{border-color:var(--acc);outline:0}
 .sets .h{font-size:13px;color:var(--mute)}
 .sets input{text-align:center;font-weight:600}
 .rowbtns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:10px}
+.cal button,.cal span{aspect-ratio:1;border-radius:10px;display:grid;place-items:center;font:500 14px Barlow,sans-serif;background:var(--bg);border:0;color:var(--ink);padding:0}
+.cal button{cursor:pointer}.cal .w{color:#fff;font-weight:700}.cal .dow{background:none;color:var(--mute);aspect-ratio:auto;font-size:13px}
+.cal .fut{opacity:.35}.cal .now{box-shadow:inset 0 0 0 2px var(--ink)}
+.tally{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:15px}.tally i{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:6px;vertical-align:-1px}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:6px;margin-top:10px}
 .photos button{padding:0;border:0;background:var(--line);border-radius:12px;overflow:hidden;cursor:pointer;aspect-ratio:3/4}
 .photos img{width:100%;height:100%;object-fit:cover;display:block}
@@ -158,7 +163,7 @@ const MIC = [['na','Sodium','mg',2300,1],['k','Potassium','mg',4700],['ca','Calc
 const NUT = [...MAC, ...MIC], LAB = Object.fromEntries(NUT.map(n => [n[0], n]));
 const VIEWS = ['today','food','train','body','trends','setup'];
 
-const S = {tab: 'today', date: today(), d: {}, ready: false, err: '', range: 90, part: 'navel', ex: '', edit: null, pv: null, confirm: null};
+const S = {cal: today().slice(0, 7), tab: 'today', date: today(), d: {}, ready: false, err: '', range: 90, part: 'navel', ex: '', edit: null, pv: null, confirm: null};
 let db = null, assets = null, pendingRender = false, ct = 0, tt = 0;
 
 // ---------- data ----------
@@ -336,9 +341,29 @@ function vTrain() {
   <div class="chips" role="group" aria-label="Split day">${sp.map(s => `<button class="chip" data-a="sday" data-id="${esc(s.id)}" aria-pressed="${s.id === cur?.id}">${esc(s.name)}${!d.tr?.day && s.id === cur?.id ? '<small>next up</small>' : ''}</button>`).join('')}</div>
   ${list_.map(card).join('')}${extras.map((n, i) => card({name: n}, 100 + i)).join('')}
   ${!list_.length && !extras.length ? `<section class="card"><p class="empty">No exercises on this day. Add them in Setup, or add one below.</p></section>` : ''}
-  <section class="card"><h2>Add an exercise</h2><div class="addrow"><input id="newex" list="exlist" placeholder="Exercise name" autocomplete="off" style="flex:1 1 200px"><datalist id="exlist">${exNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist><button class="btn" data-a="addex">Add</button></div></section>`;
+  <section class="card"><h2>Add an exercise</h2><div class="addrow"><input id="newex" list="exlist" placeholder="Exercise name" autocomplete="off" style="flex:1 1 200px"><datalist id="exlist">${exNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist><button class="btn" data-a="addex">Add</button></div></section>` + vCal();
 }
 
+const CAL_COLS = ['var(--acc)', 'var(--f)', 'var(--c)', 'var(--p)', 'var(--fib)'];
+// a day counts as trained only when sets were logged; its workout is the split day it was logged under
+const workoutOf = d => hasSets(d) ? (d.tr?.day || '?') : null;
+function vCal() {
+  const sp = splitDays(), t = today(), [y, mo] = S.cal.split('-').map(Number);
+  const idx = id => sp.findIndex(s => s.id === id), color = id => CAL_COLS[Math.max(0, idx(id)) % CAL_COLS.length];
+  const name = id => sp.find(s => s.id === id)?.name || 'Other workout';
+  const n = new Date(y, mo, 0).getDate(), lead = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
+  const ids = Array.from({length: n}, (_, i) => S.cal + '-' + pad(i + 1));
+  const tally = list => { const c = {}; let rest = 0; const start = days()[0]?.id || t; for (const id of list) { if (id > t || id < start) continue; const w = workoutOf(day(id)); if (w) c[w] = (c[w] || 0) + 1; else rest++; } return {c, rest}; };
+  const line = ({c, rest}) => [...sp.map(s => s.id).filter(id => c[id]), ...Object.keys(c).filter(id => idx(id) < 0)].map(id => `<span><i style="background:${color(id)}"></i>${esc(name(id))} <b>${c[id]}</b></span>`).join('') + `<span><i style="background:var(--line)"></i>Rest <b>${rest}</b></span>`;
+  const week = Array.from({length: 7}, (_, i) => addDays(t, -i));
+  return `<section class="card"><div class="head"><h2>${new Date(y, mo - 1, 1).toLocaleDateString('en-NZ', {month: 'long', year: 'numeric'})}</h2>
+    <div><button class="round" data-a="calmv" data-d="-1" aria-label="Previous month">‹</button> <button class="round" data-a="calmv" data-d="1" aria-label="Next month" ${S.cal >= t.slice(0, 7) ? 'disabled' : ''}>›</button></div></div>
+    <div class="cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span class="dow">${d}</span>`).join('')}${'<span style="background:none"></span>'.repeat(lead)}
+    ${ids.map((id, i) => { const w = id <= t && workoutOf(day(id)); return `<button data-a="calday" data-id="${id}" class="${w ? 'w' : ''} ${id > t ? 'fut' : ''} ${id === t ? 'now' : ''}" ${w ? `style="background:${color(w)}"` : ''} aria-label="${fdate(id)}: ${w ? esc(name(w)) : 'rest'}" ${id > t ? 'disabled' : ''}>${i + 1}</button>`; }).join('')}</div>
+    <p class="sub" style="margin-top:12px">This month</p><div class="tally" style="margin-top:4px">${line(tally(ids))}</div>
+    <p class="sub" style="margin-top:10px">Last 7 days</p><div class="tally" style="margin-top:4px">${line(tally(week))}</div>
+    <p class="sub">Tap a day to open it. A day counts as trained once a set is logged.</p></section>`;
+}
 function vBody() {
   const d = day(), ph = allPhotos(), mine = d.photos || [];
   const groups = [...new Set(ph.map(p => p.date))];
@@ -500,6 +525,8 @@ const A = {
     MEALS.some(([m]) => day().meals?.[m]?.length) ? confirm2('copyday', go) : go();
   },
   water(ds) { sday(o => { o.water = Math.max(0, (o.water || 0) + +ds.v); if (!o.water) delete o.water; }); },
+  calmv(ds) { const [y, m] = S.cal.split('-').map(Number), d = new Date(y, m - 1 + +ds.d, 1); S.cal = ymd(d).slice(0, 7); render(); },
+  calday(ds) { if (ds.id <= today()) { S.date = ds.id; render(); scrollTo(0, 0); } },
   sday(ds) { sday(o => { (o.tr ||= {}).day = ds.id; }); },
   addset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.push(null); o.tr.day ||= chosenSplit()?.id; }); },
   delset(ds) { sday(o => { const t = ((o.tr ||= {}).ex ||= {}); const a = t[ds.x] ||= []; while (a.length < +ds.n) a.push(null); a.pop(); if (!a.some(Boolean) && !chosenSplit()?.ex?.some(e => e.name === ds.x)) delete t[ds.x]; }); },
