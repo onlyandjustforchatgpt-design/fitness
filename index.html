@@ -88,7 +88,9 @@ input:focus{border-color:var(--acc);outline:0}
 .mrow .num{font:600 16px Barlow,sans-serif}
 .ex .head h3{font-size:22px;flex:1}
 .grip{touch-action:none;cursor:grab;font-size:22px;color:var(--mute);padding:6px 10px 6px 0;margin:-6px 0;user-select:none;-webkit-user-select:none}
-.card.ex.dragging{opacity:.85;outline:2px solid var(--acc);position:relative;z-index:2}
+#exs{position:relative}#exs>.card.ex{position:relative;transition:scale .18s,box-shadow .18s}
+#exs>.card.ex.dragging{scale:1.03;z-index:5;box-shadow:0 18px 40px rgba(0,0,0,.55),0 0 0 2px var(--acc)}
+.grip:active{cursor:grabbing}
 .last{color:var(--mute);font-size:14px;margin:4px 0 10px}
 .sets{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
 .sets .h{font-size:13px;color:var(--mute)}
@@ -501,22 +503,35 @@ function render() {
   live(); if (S.tab === 'trends') drawCharts(); fillPhotos();
 }
 const typing = () => { const a = document.activeElement; return drag || a && main.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
-// exercise reordering: drag a card by its ⠿ handle; the order is saved on that day only
+// exercise reordering: hold the ⠿ handle, the card lifts and follows your finger, the others slide out of the way;
+// the order is saved on that day only. Positions use offsetTop (ignores transforms) so animations never confuse the swap test.
 let drag = null;
+const exOrder = () => [...$('#exs').children].map(c => c.dataset.ex);
 main.addEventListener('pointerdown', e => {
-  const g = e.target.closest('.grip'); if (!g) return;
+  const g = e.target.closest('.grip'); if (!g || drag) return;
   e.preventDefault(); g.setPointerCapture(e.pointerId);
-  const card = g.closest('.card.ex'); card.classList.add('dragging');
-  const ids = () => [...$('#exs').children].map(c => c.dataset.ex).join('|');
-  drag = {card, y: e.clientY, was: ids(), t: setInterval(() => { const y = drag.y; if (y < 80) scrollBy(0, -12); else if (y > innerHeight - 120) scrollBy(0, 12); move(); }, 16)};
+  const card = g.closest('.card.ex'), box = $('#exs');
+  drag = {card, box, y: e.clientY, grab: e.clientY - card.getBoundingClientRect().top, was: exOrder().join('|')};
+  card.classList.add('dragging');
+  const tick = () => { if (!drag) return; const y = drag.y;
+    if (y < 90) scrollBy(0, -Math.ceil((90 - y) / 6)); else if (y > innerHeight - 130) scrollBy(0, Math.ceil((y - innerHeight + 130) / 6));
+    step(); drag.raf = requestAnimationFrame(tick); };
+  tick();
 });
-const move = () => { const {card, y} = drag, sibs = [...card.parentNode.children].filter(c => c !== card);
-  const next = sibs.find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
-  if (next !== card.nextElementSibling || !next && card.nextElementSibling) card.parentNode.insertBefore(card, next || null); };
-main.addEventListener('pointermove', e => { if (drag) { drag.y = e.clientY; move(); } });
-const drop = () => { if (!drag) return; clearInterval(drag.t); drag.card.classList.remove('dragging');
-  const order = [...$('#exs').children].map(c => c.dataset.ex), moved = order.join('|') !== drag.was; drag = null;
-  if (moved) edit(dayP(), o => { (o.tr ||= {}).order = order; }); render(); };
+const slide = (el, from) => { const d = from - el.offsetTop; if (!d) return;
+  el.style.transition = 'none'; el.style.transform = `translateY(${d}px)`; el.offsetHeight;
+  el.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)'; el.style.transform = ''; };
+const step = () => {
+  const {card, box} = drag, top = drag.y - drag.grab - box.getBoundingClientRect().top, mid = top + card.offsetHeight / 2;
+  for (let p = card.previousElementSibling; p && mid < p.offsetTop + p.offsetHeight / 2; p = card.previousElementSibling) { const f = p.offsetTop; box.insertBefore(card, p); slide(p, f); }
+  for (let n = card.nextElementSibling; n && mid > n.offsetTop + n.offsetHeight / 2; n = card.nextElementSibling) { const f = n.offsetTop; box.insertBefore(n, card); slide(n, f); }
+  card.style.translate = `0 ${top - card.offsetTop}px`;
+};
+main.addEventListener('pointermove', e => { if (drag) drag.y = e.clientY; });
+const drop = () => { if (!drag || drag.done) return; drag.done = true; cancelAnimationFrame(drag.raf);
+  const {card} = drag; card.style.transition = 'translate .2s cubic-bezier(.2,.8,.2,1), scale .2s, box-shadow .2s'; card.style.translate = '0 0'; card.classList.remove('dragging');
+  setTimeout(() => { const order = exOrder(), moved = order.join('|') !== drag.was; drag = null;
+    if (moved) edit(dayP(), o => { (o.tr ||= {}).order = order; }); render(); }, 220); };
 main.addEventListener('pointerup', drop); main.addEventListener('pointercancel', drop);
 const schedule = () => typing() ? (pendingRender = true) : render();
 main.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) render(); }, 0));
