@@ -52,6 +52,9 @@ nav svg,.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.
 .hero .track{background:rgb(255 255 255 / .28)}.hero .track i{background:#fff}
 input,select,button,textarea{font:inherit;color:inherit}
 input,select{font-size:16px;background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:9px 12px;min-height:46px;width:100%}
+/* iOS Safari gives time inputs a fixed native width that overflows narrow grids */
+input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left}
+input[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
 input::placeholder{color:var(--mute);opacity:.7}
 :focus-visible{outline:2.5px solid var(--acc);outline-offset:2px}
 input:focus{border-color:var(--acc);outline:0}
