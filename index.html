@@ -131,7 +131,6 @@ input:focus{border-color:var(--acc);outline:0}
 .ticks{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.ticks .chip{min-width:92px;justify-content:center}
 .sday{border-top:1px solid var(--line);padding:12px 0}
 .sday .top{display:flex;gap:6px;align-items:center}
-.jump{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}.jump a{flex:none}
 .banner{background:var(--card);border-left:4px solid var(--acc);padding:10px 14px;border-radius:12px;margin:10px 0;font-size:15px}
 .empty{color:var(--mute);padding:6px 0}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:30;opacity:0;pointer-events:none;max-width:90vw}
@@ -177,8 +176,8 @@ const MIC = [['na','Sodium','mg',2300,1],['k','Potassium','mg',4700],['ca','Calc
 const NUT = [...MAC, ...MIC], LAB = Object.fromEntries(NUT.map(n => [n[0], n]));
 const VIEWS = ['today','food','train','body','trends','setup'];
 
-const S = {cal: today().slice(0, 7), tab: 'today', date: today(), d: {}, ready: false, err: '', range: 90, part: 'navel', parts: ['navel', 'waist'], ex: '', edit: null, pv: null, confirm: null};
-let db = null, assets = null, pendingRender = false, ct = 0, tt = 0;
+const S = {cal: today().slice(0, 7), tab: 'today', date: today(), d: {}, ready: false, err: '', range: 90, parts: ['navel', 'waist'], ex: '', edit: null, pv: null, confirm: null};
+let assets = null, pendingRender = false, ct = 0, tt = 0;
 
 // ---------- data ----------
 const doc = p => S.d[p];
@@ -212,9 +211,8 @@ function del(path) { if (!S.ready) return; delete S.d[path]; queue(path); }
 function queue(path) { clearTimeout(dirty.get(path)); dirty.set(path, setTimeout(() => flush(path), 500)); }
 function flush(path) {
   const data = S.d[path], tok = {}; dirty.set(path, tok);
-  if (!db) { dirty.delete(path); return; }
   chains[path] = (chains[path] || Promise.resolve())
-    .then(() => data ? db.doc(path).set(data) : db.doc(path).delete())
+    .then(() => data ? saveDoc(path, data) : removeDoc(path))
     .then(() => { if (failed.delete(path) && !failed.size) toast('Saved'); })
     .catch(e => {
       // keep it marked unsaved and retry (5 s, 10 s … up to 1 min), so a reload never replaces it with the server copy
@@ -225,9 +223,11 @@ function flush(path) {
     .finally(() => { if (dirty.get(path) === tok) dirty.delete(path); });
 }
 const failed = new Map();
-// back online: retry everything still waiting straight away
-addEventListener('online', () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } });
-addEventListener('pagehide', () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } });
+// push anything still waiting: when the app is hidden (iOS may kill it before pagehide finishes), closed, or back online
+const flushAll = () => { for (const [p, v] of dirty) if (typeof v === 'number') { clearTimeout(v); flush(p); } };
+addEventListener('pagehide', flushAll);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flushAll());
+addEventListener('online', flushAll);
 
 // ---------- derived ----------
 const grams = it => { const f = doc('foods/' + it?.food); return it && has(it.s) && +f?.serv ? it.s * f.serv : +it?.g || 0; };
@@ -256,7 +256,7 @@ function totals(dt) {
 }
 const itemN = it => { const f = doc('foods/' + it?.food) || {}; const r = grams(it) / 100; return {kcal: (+f.kcal || 0) * r, p: (+f.p || 0) * r}; };
 const sleepMin = d => { const b = d.sl?.bed, w = d.sl?.wake; if (!b || !w) return null; const [bh, bm] = b.split(':').map(Number), [wh, wm] = w.split(':').map(Number); let m = wh * 60 + wm - (bh * 60 + bm); if (m < 0) m += 1440; return m; };
-const hasSets = d => Object.values(d.tr?.ex || {}).some(a => a?.some(s => s && (has(s.kg) || has(s.reps) || s.done)));
+const hasSets = d => Object.values(d.tr?.ex || {}).some(a => a?.some(logged));
 function chosenSplit(dt = S.date) {
   const sp = splitDays(); if (!sp.length) return null;
   const cur = sp.find(s => s.id === day(dt).tr?.day); if (cur) return cur;
@@ -280,7 +280,7 @@ const volKg = u => /plate/i.test(u || '') ? 40 : 1;
 const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => nk(e.name) === nk(n))?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
 // heaviest set; ties go to the one with more reps
 const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => !b || +x.kg > +b.kg || (+x.kg === +b.kg && +x.reps > +b.reps) ? x : b, null);
-const setsFmt = sets => (sets || []).filter(s => s && (has(s.kg) || has(s.reps) || s.done)).map(s => s.done ? '✓' : `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
+const setsFmt = sets => (sets || []).filter(logged).map(s => s.done ? '✓' : `${fmt(s.kg, 2)}×${s.reps ?? '–'}`).join(' · ');
 
 // ---------- bits ----------
 // red at 0% → orange → yellow → green at 100% of target (curved so it only looks green near the target); limits (sodium) stay green until over
@@ -320,7 +320,7 @@ const LIVE = {
     return [...MAC.slice(5), ...MIC].map(([k, l, u, , lim]) => `<div class="mrow"><span>${l}${lim ? ' <span class="sub">(limit)</span>' : ''}</span><span class="num">${fmt(t[k], t[k] < 10 ? 1 : 0)}${T[k] != null ? ' / ' + fmt(T[k], 1) : ''} ${u}</span>${T[k] != null ? bar(t[k], T[k], prog(t[k], T[k], lim), lim) : ''}</div>`).join('');
   },
   water() { const w = day().water || 0, T = tg().water; return `<div class="bl"><span><b class="num" style="font-size:30px">${fmt(w / 1000, 2)}</b> L</span><span class="sub">of ${fmt(T / 1000, 1)} L</span></div>${bar(w, T, prog(w, T))}`; },
-  trcount() { const n = Object.values(day().tr?.ex || {}).flat().filter(s => s && (has(s.kg) || has(s.reps) || s.done)).length; return n ? `${n} set${n > 1 ? 's' : ''} logged` : 'Nothing logged yet'; },
+  trcount() { const n = Object.values(day().tr?.ex || {}).flat().filter(logged).length; return n ? `${n} set${n > 1 ? 's' : ''} logged` : 'Nothing logged yet'; },
 };
 function live() { document.querySelectorAll('[data-live]').forEach(el => { const [n, ...a] = el.dataset.live.split(':'); const h = LIVE[n]?.(...a); if (h != null) el.innerHTML = h; }); }
 
@@ -389,7 +389,7 @@ function vTrain() {
       ${numIn(`s-${ei}-${i}-r`, `tr|ex|${e.name}|${i}|reps`, sets[i]?.reps, last?.sets?.[i]?.reps ?? '', `inputmode="numeric" aria-label="Set ${i + 1} reps"`)}`).join('')}</div>`}
     <div class="rowbtns"><button class="btn ghost sm" data-a="addset" data-x="${esc(e.name)}" data-n="${rows}">+ Set</button>
     ${rows > 1 ? `<button class="btn ghost sm" data-a="delset" data-x="${esc(e.name)}" data-n="${rows}">− Set</button>` : ''}
-    ${last && !e.tick && !sets.some(s => s && (has(s.kg) || has(s.reps))) ? `<button class="btn ghost sm" data-a="copylast" data-x="${esc(e.name)}">Copy last session</button>` : ''}
+    ${last && !e.tick && !sets.some(lifted) ? `<button class="btn ghost sm" data-a="copylast" data-x="${esc(e.name)}">Copy last session</button>` : ''}
     ${e.plan && !editing ? `<button class="btn ghost sm" data-a="swap" data-x="${esc(e.plan)}">⇄ Swap</button>` : ''}</div></section>`;
   };
   return dateBar() + `<h1>${esc(cur?.name || '')}</h1>
@@ -787,9 +787,7 @@ const A = {
   mode(ds) { edit('settings/main', o => { const ph = (o.phases || []).filter(x => x.date !== today()).sort((a, b) => a.date < b.date ? -1 : 1); if ((ph.at(-1)?.mode || 'maint') !== ds.v) ph.push({date: today(), mode: ds.v}); o.phases = ph; }) && render(); },
   rmphase(ds) { edit('settings/main', o => { o.phases = (o.phases || []).filter(x => x.date !== ds.d); }) && render(); },
   tsec(ds) { S.tsec = ds.v; render(); scrollTo(0, 0); },
-  part(ds, el) { S.part = el.value; render(); },
   mpart(ds) { S.parts = S.parts.includes(ds.k) ? S.parts.filter(k => k !== ds.k) : [...S.parts, ds.k]; render(); },
-  exsel(ds, el) { S.ex = el.value; render(); },
   musedit(ds) { S.edit = S.edit === 'mus:' + ds.n ? null : 'mus:' + ds.n; render(); },
   // picking a main muscle drops the guessed secondaries
   musmain(ds, el) { const cur = doc('settings/main')?.mus?.[nk(ds.n)] || {s: []}; edit('settings/main', o => { (o.mus ||= {})[nk(ds.n)] = {m: el.value, s: (cur.s || []).filter(x => x !== el.value)}; }) && render(); },
@@ -798,7 +796,6 @@ const A = {
   homecard(ds) { edit('settings/main', o => { const h = (o.home ||= {}), x = h.hide || []; h.hide = x.includes(ds.k) ? x.filter(k => k !== ds.k) : [...x, ds.k]; }) && render(); },
   homebar(ds) { const b = heroBars(); edit('settings/main', o => { (o.home ||= {}).bars = b.includes(ds.k) ? b.filter(k => k !== ds.k) : [...b, ds.k]; }) && render(); },
   expick(ds) { S.ex = ds.v; document.activeElement?.blur(); render(); },
-  jump(ds, el) { document.getElementById(ds.j)?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); },
   toggle(ds) { S.edit = S.edit === ds.p ? null : ds.p; if (S.edit !== S.fresh) S.fresh = null; render(); },
   delitem(ds) { confirm2('del' + ds.p, () => { del(ds.p); if (S.edit === ds.p) S.edit = null; }); },
   // a new food stays at the top of the list until you tap Done, then it sorts alphabetically
@@ -824,7 +821,6 @@ A.delitem = ((orig) => ds => ds.p.startsWith('split/') ? confirm2('delsplit/' + 
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || /SELECT|INPUT/.test(el.tagName)) return;
-  if (el.dataset.a === 'jump') e.preventDefault();
   A[el.dataset.a]?.(el.dataset, el);
 });
 document.addEventListener('change', e => {
@@ -888,23 +884,25 @@ async function upload(files) {
 const SUPABASE_URL = 'https://qqbmwrvdsjcwpziknric.supabase.co', SUPABASE_KEY = 'sb_publishable_jUgfroFgr5yA7ZMbNBC9kg_7rcWVDGf';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let uid = null, email = '';
-const cache = new Map(), subs = [], urls = new Map();
-const emit = () => subs.forEach(([col, cb]) => cb({metadata: {fromCache: false}, docs: [...cache].filter(([p]) => p.split('/')[0] === col).map(([p, d]) => ({id: p.slice(col.length + 1), data: () => d}))}));
+// cache = the server's copy; S.d = what the screen shows (the server's copy plus edits not saved yet)
+const cache = new Map(), urls = new Map();
+let loadedOnce = false, readyTimer = 0;
+function sync(fresh) {
+  for (const [p, d] of cache) if (!dirty.has(p)) S.d[p] = structuredClone(d);
+  for (const p of Object.keys(S.d)) if (!cache.has(p) && !dirty.has(p)) delete S.d[p];
+  if (fresh && !S.ready) { S.ready = true; S.err = ''; clearTimeout(readyTimer); }
+  schedule();
+}
 async function loadAll() {
   const rows = [];
   for (let from = 0; ; from += 1000) {
     const {data, error} = await sb.from('docs').select('path,data').order('path').range(from, from + 999); // a fixed order, or pages can skip or repeat rows
     if (error) throw error; rows.push(...data); if (data.length < 1000) break;
   }
-  cache.clear(); rows.forEach(r => cache.set(r.path, r.data)); emit();
+  cache.clear(); rows.forEach(r => cache.set(r.path, r.data)); loadedOnce = true; sync(true);
 }
-db = {
-  collection: col => ({onSnapshot(cb, err) { subs.push([col, cb, err]); return () => {}; }}),
-  doc: path => ({
-    async set(data) { const {error} = await sb.from('docs').upsert({user_id: uid, path, data, updated_at: new Date().toISOString()}, {onConflict: 'user_id,path'}); if (error) throw error; cache.set(path, data); },
-    async delete() { const {error} = await sb.from('docs').delete().eq('path', path); if (error) throw error; cache.delete(path); },
-  }),
-};
+async function saveDoc(path, data) { const {error} = await sb.from('docs').upsert({user_id: uid, path, data, updated_at: new Date().toISOString()}, {onConflict: 'user_id,path'}); if (error) throw error; cache.set(path, data); }
+async function removeDoc(path) { const {error} = await sb.from('docs').delete().eq('path', path); if (error) throw error; cache.delete(path); }
 assets = {
   async upload(blob) { const id = rid() + '.jpg'; const {error} = await sb.storage.from('photos').upload(uid + '/' + id, blob, {contentType: 'image/jpeg'}); if (error) throw error; return {id}; },
   async delete(id) { await sb.storage.from('photos').remove([uid + '/' + id]); },
@@ -927,21 +925,12 @@ document.addEventListener('submit', async e => {
 
 // ---------- boot ----------
 function connect() {
-  const cols = ['days', 'foods', 'supps', 'split', 'settings'], loaded = new Set();
-  const timer = setTimeout(() => { if (!S.ready) { S.err = 'Can’t reach your data yet. Check your connection.'; render(); } }, 10000);
-  for (const col of cols) db.collection(col).onSnapshot(snap => {
-    const seen = new Set();
-    for (const d of snap.docs) { const p = col + '/' + d.id; seen.add(p); if (!dirty.has(p)) S.d[p] = structuredClone(d.data()); }
-    for (const p of Object.keys(S.d)) if (p.startsWith(col + '/') && !seen.has(p) && !dirty.has(p)) delete S.d[p];
-    loaded.add(col);
-    if (loaded.size === cols.length && !S.ready) { S.ready = true; S.err = ''; clearTimeout(timer); }
-    schedule();
-  });
-  const fail = e => { clearTimeout(timer); S.err = 'Couldn’t load your data: ' + (e?.message || 'connection problem') + '. It will retry when you come back to the app.'; schedule(); };
+  readyTimer = setTimeout(() => { if (!S.ready) { S.err = 'Can’t reach your data yet. Check your connection.'; render(); } }, 10000);
+  const fail = e => { clearTimeout(readyTimer); S.err = 'Couldn’t load your data: ' + (e?.message || 'connection problem') + '. It will retry when you come back to the app.'; schedule(); };
   loadAll().catch(fail);
   sb.channel('docs').on('postgres_changes', {event: '*', schema: 'public', table: 'docs'}, ({eventType, new: n, old}) => {
     if (eventType === 'DELETE') cache.delete(old.path); else cache.set(n.path, n.data);
-    emit();
+    if (loadedOnce) sync(false); // a live change never ends the 'still loading' wait; only a full load does
   }).subscribe();
   // phones pause background tabs: refresh whenever the app comes back to the front
   // edits wait until that reload lands, so a stale copy of a day can't be saved over what another device added meanwhile
