@@ -80,7 +80,9 @@ input:focus{border-color:var(--acc);outline:0}
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center;gap:4px 8px;padding:8px 0;border-top:1px solid var(--line)}
 .item .fn{font-weight:600}.item .ik{grid-column:1;color:var(--mute);font-size:14px;margin-top:-6px}
 .item input{text-align:right;width:76px}.item .field{grid-row:span 2}.item .x{grid-row:span 2}
-.addrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.addrow select{flex:1 1 200px}
+.addrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.addrow input{flex:1 1 200px}
+.results{display:grid;gap:4px;margin-top:6px}.results[hidden]{display:none}
+.res{display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:44px;padding:8px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);cursor:pointer;font-weight:500}.res small{color:var(--mute);font-size:13px}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
 .mrow .track{grid-column:1/-1;height:6px}
 .mrow .num{font:600 16px Barlow,sans-serif}
@@ -292,7 +294,6 @@ function vToday() {
 
 function vFood() {
   const d = day(), y = day(addDays(S.date, -1)), fs = foods();
-  const opts = fs.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
   const yHas = MEALS.some(([m]) => y.meals?.[m]?.length);
   return dateBar() + `<section class="hero" data-live="hero" aria-label="Calories and macros"></section>
   ${yHas ? `<button class="btn ghost" style="width:100%" data-a="copyday">${twice('copyday', 'Copy all of yesterday’s meals', 'Replace today’s meals? Tap again')}</button>` : ''}
@@ -303,8 +304,9 @@ function vFood() {
       <div class="field">${(() => { const f = doc('foods/' + it?.food), sv = has(it?.s) && +f?.serv; return numIn(`g-${m}-${i}`, `meals|${m}|${i}|${sv ? 's' : 'g'}`, sv ? it.s : it?.g, sv ? servLabel(f) : 'g', `aria-label="${sv ? 'Servings' : 'Grams'}"`) + (+f?.serv ? `<button class="btn ghost sm" data-a="unit" data-m="${m}" data-i="${i}" aria-label="Switch between grams and servings" style="padding:0 8px;min-width:44px">${sv ? esc(servLabel(f)) : 'g'}</button>` : ''); })()}</div>
       <button class="x" data-a="rmitem" data-m="${m}" data-i="${i}" aria-label="Remove">×</button>
       <span class="ik" data-live="itemk:${m}:${i}"></span></div>`).join('')}
-    <div class="addrow"><select id="add-${m}" data-a="additem" data-m="${m}" aria-label="Add food to ${label}"><option value="">+ Add food (raw weight)</option>${opts}</select>
-    ${!items.length && y.meals?.[m]?.length ? `<button class="btn ghost" data-a="copymeal" data-m="${m}">Same as yesterday</button>` : ''}</div></section>`;
+    <div class="addrow"><input id="add-${m}" data-search="${m}" type="search" placeholder="+ Add food: type to search" autocomplete="off" aria-label="Search foods to add to ${label}">
+    ${y.meals?.[m]?.length ? `<button class="btn ghost" data-a="copymeal" data-m="${m}">${twice('copymeal' + m, 'Same as yesterday', 'Replace? Tap again')}</button>` : ''}</div>
+    <div class="results" id="res-${m}" hidden></div></section>`;
   }).join('')}
   <section class="card"><div class="head"><h2>Micronutrients</h2><span class="sub">includes ticked supplements</span></div><div data-live="micros"></div></section>
   <p class="sub" style="text-align:center"><a href="#setup" style="color:inherit">Add or edit foods in Setup</a></p>`;
@@ -483,14 +485,14 @@ const A = {
   supp(ds) { sday(o => { o.supps ||= {}; if (o.supps[ds.id]) { delete o.supps[ds.id]; o.supps[ds.id + '@' + slotsOf(doc('supps/' + ds.id) || {})[0]] = true; } const k = ds.id + '@' + ds.s; if (o.supps[k]) delete o.supps[k]; else o.supps[k] = true; }); },
   suppall() { sday(o => { o.supps = Object.fromEntries(supps().flatMap(s => slotsOf(s).map(sl => [s.id + '@' + sl, true]))); }); },
   suppslot(ds) { edit(ds.p, o => { const cur = slotsOf(o); o.slots = cur.includes(ds.s) ? cur.filter(x => x !== ds.s) : SLOTS.map(x => x[0]).filter(x => x === ds.s || cur.includes(x)); if (!o.slots.length) o.slots = [ds.s]; }) && render(); },
-  additem(ds, el) {
-    const id = el.value; if (!id) return;
-    if (!sday(o => { ((o.meals ||= {})[ds.m] ||= []).push(+doc('foods/' + id)?.serv ? {food: id, s: 1} : {food: id, g: lastGrams(id)}); })) { el.value = ''; return; }
+  addfood(ds) {
+    const id = ds.id;
+    if (!sday(o => { ((o.meals ||= {})[ds.m] ||= []).push(+doc('foods/' + id)?.serv ? {food: id, s: 1} : {food: id, g: lastGrams(id)}); })) return;
     const inp = $(`#g-${ds.m}-${day().meals[ds.m].length - 1}`); inp?.focus(); inp?.select();
   },
   unit(ds) { sday(o => { const it = o.meals[ds.m][+ds.i], f = doc('foods/' + it.food); if (has(it.s)) { it.g = Math.round(it.s * f.serv); delete it.s; } else { it.s = Math.round((+it.g || f.serv) / f.serv * 4) / 4 || 1; delete it.g; } }); },
   rmitem(ds) { sday(o => { o.meals?.[ds.m]?.splice(+ds.i, 1); }); },
-  copymeal(ds) { const y = day(addDays(S.date, -1)); sday(o => { (o.meals ||= {})[ds.m] = structuredClone(y.meals[ds.m]); }); },
+  copymeal(ds) { const y = day(addDays(S.date, -1)), go = () => sday(o => { (o.meals ||= {})[ds.m] = structuredClone(y.meals[ds.m]); }); day().meals?.[ds.m]?.length ? confirm2('copymeal' + ds.m, go) : go(); },
   copyday() {
     const y = day(addDays(S.date, -1)), go = () => sday(o => { o.meals = structuredClone(y.meals || {}); });
     MEALS.some(([m]) => day().meals?.[m]?.length) ? confirm2('copyday', go) : go();
@@ -544,7 +546,17 @@ document.addEventListener('change', e => {
   if (el.id === 'photoin') { upload([...el.files]); el.value = ''; return; }
   if (el.matches('select[data-a],input[data-a]')) A[el.dataset.a]?.(el.dataset, el);
 });
+// food search: filtered results under the box, all foods when it's empty
+const showRes = el => { const m = el.dataset.search, box = $('#res-' + m), q = el.value.trim().toLowerCase();
+  const fs = foods().filter(f => (f.name || '').toLowerCase().includes(q)).slice(0, 8);
+  box.innerHTML = fs.map(f => `<button class="res" data-a="addfood" data-m="${m}" data-id="${esc(f.id)}">${esc(f.name)}${+f.serv ? `<small>${esc(servLabel(f))}</small>` : ''}</button>`).join('') || `<p class="empty">No match. Add it in Setup → Foods.</p>`;
+  box.hidden = false; };
+main.addEventListener('focusin', e => { if (e.target.dataset?.search) showRes(e.target); });
+main.addEventListener('focusout', e => { const el = e.target; if (el.dataset?.search) setTimeout(() => { if (document.activeElement !== el) { const b = $('#res-' + el.dataset.search); if (b) b.hidden = true; } }, 250); });
+main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.search) { e.preventDefault(); $('#res-' + e.target.dataset.search + ' .res')?.click(); } });
+main.addEventListener('mousedown', e => { if (e.target.closest('.res')) e.preventDefault(); });
 main.addEventListener('input', e => {
+  if (e.target.dataset.search) return showRes(e.target);
   const el = e.target, k = el.dataset.k; if (!k) return;
   const path = el.dataset.doc || dayP();
   let v = el.value;
