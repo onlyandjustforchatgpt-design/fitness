@@ -120,6 +120,7 @@ input:focus{border-color:var(--acc);outline:0}
 .chart{width:100%;height:200px;display:block;margin-top:8px;overflow:visible}
 .chart text{fill:var(--mute);font:13px Barlow,sans-serif}
 .chart .g{stroke:var(--line);stroke-width:1}
+.chart .mk{stroke-width:1.5;stroke-dasharray:3 3}
 .chart .tgt{stroke:var(--mute);stroke-dasharray:5 5;stroke-width:1.5}
 .stat{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.stat .num{font-size:34px}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--mute)}.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
@@ -434,11 +435,11 @@ const HOME = [['weight', 'Weight'], ['water', 'Water'], ['bp', 'Blood pressure']
 const home = () => doc('settings/main')?.home || {};
 const shown = k => !(home().hide || []).includes(k);
 const heroBars = () => home().bars || ['p', 'c', 'f', 'fib'];
-const TSEC = {food: ['missing', 'kcal', 'macros', 'water'], train: ['muscles', 'exkg', 'vol'], body: ['weight', 'meas', 'bp', 'sleep', 'sleepq']};
+const TSEC = {food: ['missing', 'kcal', 'macros', 'water'], train: ['muscles', 'exkg', 'vol'], body: ['maint', 'weight', 'meas', 'bp', 'sleep', 'sleepq']};
 const CHART_NEEDS = {weight: 'weight', bp: 'bp', sleep: 'sleep', sleepq: 'sleep', water: 'water'};
 const MEAS_COLS = ['#5b8cff', '#36c98e', '#f2b84b', '#ef5d7a', '#b07cff', '#4fd1e6', '#ff8a4c', '#c6d84a', '#f07ad6', '#9aa4b8'];
 const CHARTS = [
-  ['weight', 'Body weight', 'kg', 1, () => { const w = pts(d => d.weight); return [{pts: w, color: 'var(--acc)', label: 'Daily'}, {pts: avg7(w), color: 'var(--mute)', thin: 1, label: '7-day average'}]; }],
+  ['weight', 'Body weight', 'kg', 1, () => { const w = pts(d => d.weight); return [{pts: w, color: 'var(--acc)', label: 'Daily'}, {pts: avg7(w), color: 'var(--mute)', thin: 1, label: '7-day average'}]; }, {marks: () => phases().map(x => { const p = PHASES.find(q => q[0] === x.mode); return {date: x.date, label: p?.[1], color: p?.[2]}; })}],
   ['bp', 'Blood pressure', 'mmHg', 0, () => [{pts: pts(d => d.bp?.sys), color: 'var(--p)', label: 'Systolic'}, {pts: pts(d => d.bp?.dia), color: 'var(--f)', label: 'Diastolic'}, {pts: pts(d => d.bp?.pulse), color: 'var(--mute)', thin: 1, label: 'Pulse'}]],
   ['sleep', 'Sleep', 'h', 1, () => [{pts: pts(d => { const m = sleepMin(d); return m == null ? null : m / 60; }), color: 'var(--fib)', label: 'Hours'}]],
   ['sleepq', 'Sleep quality', '/ 5', 1, () => [{pts: pts(d => d.sl?.q), color: 'var(--c)', label: 'Quality'}], {min: 1, max: 5}],
@@ -491,6 +492,60 @@ function vMuscles() {
   <p class="sub" style="margin-top:8px">A set counts 1 for the main muscle and ½ for a secondary one. Change which muscles an exercise works in <a href="#setup/muscles" style="color:inherit">Setup → Muscles</a>.</p>` : '<p class="empty">Log a workout and your sets per muscle show here.</p>'}
   ${un.length ? `<p class="sub"><b>Not counted (no muscle set):</b> ${un.map(esc).join(', ')}. <a href="#setup/muscles" style="color:inherit">Set them in Setup</a>.</p>` : ''}</section>`;
 }
+// ---------- maintenance ----------
+// estimate = average eaten − weight trend × 7700 kcal/kg. The trend is a Theil–Sen line (median of all pairwise slopes),
+// refit after dropping weigh-ins far off it, so one-off spikes barely move it. A lasting water shift is detected and removed; "Count from" covers the rest.
+const median = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
+const theilSen = ps => { const sl = []; for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) if (ps[j][0] !== ps[i][0]) sl.push((ps[j][1] - ps[i][1]) / (ps[j][0] - ps[i][0])); const m = median(sl) ?? 0; return {m, b: median(ps.map(([x, y]) => y - m * x))}; };
+function maintenance() {
+  const t = today(), cf = doc('settings/main')?.mstart; let from = addDays(t, -(S.mwin || 28)); if (cf && cf > from) from = cf;
+  const ds = days().filter(d => d.id >= from && d.id < t), x = id => (parse(id) - parse(from)) / 864e5;
+  const ws = ds.filter(d => has(d.weight)).map(d => [x(d.id), +d.weight]), food = ds.map(d => totals(d.id).kcal).filter(k => k > 0);
+  if (ws.length < 8 || food.length < 7) return {need: 1, ws: ws.length, food: food.length, from};
+  // a sudden lasting jump (≥1.2 kg between the 4 weigh-ins before and after a day, once the trend is taken out) can't be fat,
+  // so it's treated as water and removed: everything after it is shifted back by the jump. Up to 2 jumps.
+  let f = theilSen(ws); const steps = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const r = ws.map(([a, b]) => b - f.m * a); let best = null;
+    for (let k = 4; k <= ws.length - 4; k++) { const sh = median(r.slice(k, k + 4)) - median(r.slice(k - 4, k)); if (!best || Math.abs(sh) > Math.abs(best.sh)) best = {k, sh}; }
+    if (!best || Math.abs(best.sh) < 1.2) break;
+    // the first trend was skewed by the jump, so re-measure it a few times with the corrected trend (7 weigh-ins each side)
+    const orig = ws.map(p => [...p]); let sh = 0;
+    for (let it = 0; it < 4; it++) {
+      const fixed = orig.map(([x, y], i) => [x, i >= best.k ? y - sh : y]); f = theilSen(fixed);
+      const rr = orig.map(([x, y]) => y - f.m * x); sh = median(rr.slice(best.k, best.k + 7)) - median(rr.slice(Math.max(0, best.k - 7), best.k));
+    }
+    for (let i = best.k; i < ws.length; i++) ws[i] = [orig[i][0], orig[i][1] - sh];
+    steps.push({date: addDays(from, Math.round(ws[best.k][0])), kg: sh}); f = theilSen(ws);
+  }
+  const res = ws.map(([a, b]) => b - (f.b + f.m * a)), mad = median(res.map(Math.abs)) * 1.4826;
+  const kept = mad ? ws.filter((_, i) => Math.abs(res[i]) <= 3 * mad) : ws; if (kept.length >= 6 && kept.length < ws.length) f = theilSen(kept);
+  const eat = food.reduce((a, b) => a + b, 0) / food.length, diff = f.m * 7700;
+  return {maint: eat - diff, eat, diff, wk: f.m * 7, ws: ws.length, dropped: ws.length - kept.length, steps, food: food.length, from};
+}
+const PHASES = [['cut', 'Cut', '#5b8cff'], ['maint', 'Maintain', '#9aa4b8'], ['bulk', 'Bulk', '#f2b84b']];
+const phases = () => [...(doc('settings/main')?.phases || [])].sort((a, b) => a.date < b.date ? -1 : 1);
+const curMode = () => phases().at(-1)?.mode || 'maint';
+function vMaint() {
+  const r = maintenance(), mode = curMode(), ph = phases(), cf = doc('settings/main')?.mstart || '';
+  const good = 'hsl(140 60% 45%)', bad = 'var(--p)', meh = '#f2b84b';
+  let verdict = '';
+  if (!r.need) {
+    const d = r.diff, word = Math.abs(d) < 100 ? 'About maintenance' : d < 0 ? 'Deficit' : 'Surplus';
+    const col = mode === 'cut' ? (d <= -100 ? good : d < 100 ? meh : bad) : mode === 'bulk' ? (d >= 100 ? good : d > -100 ? meh : bad) : (Math.abs(d) <= 150 ? good : Math.abs(d) <= 300 ? meh : bad);
+    verdict = `<p style="font-size:20px;font-weight:700;color:${col};margin:6px 0">${word} ${d < 0 ? '−' : '+'}${fmt(Math.abs(Math.round(d / 10) * 10))} kcal/day</p>
+    <p class="sub">You ate ${fmt(r.eat)} kcal/day on average and your weight trend is ${r.wk < 0 ? '−' : '+'}${fmt(Math.abs(r.wk), 2)} kg/week, from ${r.ws} weigh-ins and ${r.food} days of food since ${fdate(r.from)}.${r.dropped ? ` ${r.dropped} odd weigh-in${r.dropped > 1 ? 's were' : ' was'} ignored.` : ''}</p>
+    ${r.steps.map(x => `<p class="sub"><b>Left out a sudden ${x.kg < 0 ? 'drop' : 'jump'} of ${fmt(Math.abs(x.kg), 1)} kg around ${fdate(x.date)}</b>, most likely water, so it doesn’t count as fat lost or gained.</p>`).join('')}`;
+  }
+  return `<section class="card"><div class="head"><h2>Maintenance calories</h2></div>
+  <div class="chips" role="group" aria-label="Goal">${PHASES.map(([k, l]) => `<button class="chip" data-a="mode" data-v="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
+  ${r.need ? `<p class="empty">Needs at least 8 weigh-ins and 7 days of logged food in this window (you have ${r.ws} and ${r.food}).</p>`
+    : `<div class="stat" style="margin-top:12px"><span class="num">${fmt(Math.round(r.maint / 10) * 10)}</span><span class="sub">kcal/day estimated maintenance</span></div>${verdict}`}
+  <div class="chips" role="group" aria-label="Window" style="margin-top:10px">${[[14, '2 weeks'], [28, '4 weeks'], [56, '8 weeks']].map(([v, l]) => `<button class="chip" data-a="mwin" data-v="${v}" aria-pressed="${(S.mwin || 28) === v}">${l}</button>`).join('')}</div>
+  <div class="addrow" style="margin-top:10px;align-items:center"><label class="sub" for="mstart">Count from</label><input type="date" id="mstart" data-a="mstart" value="${esc(cf)}" max="${today()}" style="flex:1 1 140px">${cf ? '<button class="btn ghost sm" data-a="mstart" data-clear="1">Clear</button>' : ''}</div>
+  <p class="sub">Most accurate when you weigh in most mornings and log every day fully. One-off spikes are ignored, and a sudden lasting drop or jump (like water from changing supplements or a high-salt day that sticks) is detected and left out. If a slower water change still throws it, set <b>Count from</b> to after it settled.</p>
+  ${ph.length ? `<p class="pdate" style="margin:10px 0 6px">Phases (marked on the weight graph)</p><div class="chips">${ph.map(x => `<span class="chip" style="cursor:default">${PHASES.find(p => p[0] === x.mode)?.[1]} from ${fdate(x.date, {day: 'numeric', month: 'short'})}<button class="x" data-a="rmphase" data-d="${x.date}" aria-label="Remove this phase" style="min-width:28px;min-height:28px">×</button></span>`).join('')}</div>` : ''}</section>`;
+}
 // micronutrients you're short on: average of the last 7 full days with food logged, ticked supplements included
 function vMissing() {
   const T = tg(), ds = Array.from({length: 7}, (_, i) => totals(addDays(today(), -1 - i))).filter(x => x.kcal > 0);
@@ -518,7 +573,7 @@ function vTrends() {
   const sec = S.tsec || 'food', inSec = k => TSEC[sec].includes(k);
   return `<h1>Trends</h1><div class="chips tsec" role="group" aria-label="Section">${[['food', 'Food'], ['train', 'Training'], ['body', 'Body']].map(([k, l]) => `<button class="chip" data-a="tsec" data-v="${k}" aria-pressed="${sec === k}">${l}</button>`).join('')}</div>
   <div class="chips" role="group" aria-label="Time range">${[[30, '1 month'], [90, '3 months'], [180, '6 months'], [365, '1 year'], [0, 'All']].map(([v, l]) => `<button class="chip" data-a="range" data-v="${v}" aria-pressed="${S.range === v}">${l}</button>`).join('')}</div>
-  ${inSec('missing') ? vMissing() : ''}${inSec('muscles') ? vMuscles() : ''}
+  ${inSec('maint') ? vMaint() : ''}${inSec('missing') ? vMissing() : ''}${inSec('muscles') ? vMuscles() : ''}
   <div class="grid">${CHARTS.filter(c => inSec(c[0]) && (!CHART_NEEDS[c[0]] || shown(CHART_NEEDS[c[0]]))).map(card).join('')}</div>`;
 }
 function plot(c, W, H) {
@@ -533,6 +588,7 @@ function plot(c, W, H) {
   const dp = y1 - y0 < 6 ? 1 : 0;
   let s = [0, 1, 2, 3].map(i => y0 + (y1 - y0) * i / 3).map(v => `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, dp)}</text>`).join('');
   s += [x0, (x0 + x1) / 2, x1].map((t, i) => `<text x="${X(t)}" y="${H - 4}" text-anchor="${['start', 'middle', 'end'][i]}">${new Date(t).toLocaleDateString('en-NZ', {day: 'numeric', month: 'short'})}</text>`).join('');
+  if (c.marks) s += c.marks.map(m => { const t = +parse(m.date); if (t < x0 || t > x1) return ''; const mx = X(t).toFixed(1); return `<line class="mk" x1="${mx}" x2="${mx}" y1="${T}" y2="${H - B}" style="stroke:${m.color}"/><text x="${+mx + 4}" y="${T + 12}" style="fill:${m.color};font-weight:700">${esc(m.label)}</text>`; }).join('');
   if (c.target != null) s += `<line class="tgt" x1="${L}" x2="${W - R}" y1="${Y(c.target)}" y2="${Y(c.target)}"/><text x="${W - R}" y="${Y(c.target) - 6}" text-anchor="end">target</text>`;
   s += ss.map(se => `<path d="${se.pts.map((p, i) => (i ? 'L' : 'M') + X(tx(p)).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('')}" fill="none" style="stroke:${se.color}" stroke-width="${se.thin ? 1.6 : 2.6}" stroke-linejoin="round" stroke-linecap="round" ${se.thin ? 'stroke-dasharray="4 4"' : ''}/>`
     + (!se.thin && se.pts.length <= 60 ? se.pts.map(p => `<circle cx="${X(tx(p)).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${se.pts.length > 30 ? 2.2 : 3.2}" style="fill:${se.color}"/>`).join('') : '')).join('');
@@ -541,7 +597,7 @@ function plot(c, W, H) {
 function drawCharts() {
   document.querySelectorAll('svg[data-chart]').forEach(svg => {
     const [, , , , fn, opt = {}] = CHARTS.find(c => c[0] === svg.dataset.chart);
-    svg.innerHTML = plot({series: fn(), min: opt.min, max: opt.max, target: opt.target ? tg()[opt.target] / (opt.target === 'water' ? 1000 : 1) : null}, svg.clientWidth || 600, 200);
+    svg.innerHTML = plot({series: fn(), marks: opt.marks?.(), min: opt.min, max: opt.max, target: opt.target ? tg()[opt.target] / (opt.target === 'water' ? 1000 : 1) : null}, svg.clientWidth || 600, 200);
   });
 }
 const chartRO = new ResizeObserver(() => S.tab === 'trends' && drawCharts()); chartRO.observe(main);
@@ -716,6 +772,11 @@ const A = {
     confirm2('pdel', () => { if (edit(dayP(p.date), o => { o.photos = (o.photos || []).filter(x => x !== p.id); })) { assets?.delete(p.id).catch(() => {}); S.pv = allPhotos().length ? Math.min(S.pv, allPhotos().length - 1) : null; } });
   },
   range(ds) { S.range = +ds.v; render(); },
+  mwin(ds) { S.mwin = +ds.v; render(); },
+  mstart(ds, el) { if (el.tagName === 'BUTTON' && !ds.clear) return; const v = ds.clear ? '' : el.value; edit('settings/main', o => { if (v) o.mstart = v; else delete o.mstart; }) && render(); },
+  // switching goal starts a phase today (a second switch the same day just replaces it)
+  mode(ds) { edit('settings/main', o => { const ph = (o.phases || []).filter(x => x.date !== today()).sort((a, b) => a.date < b.date ? -1 : 1); if ((ph.at(-1)?.mode || 'maint') !== ds.v) ph.push({date: today(), mode: ds.v}); o.phases = ph; }) && render(); },
+  rmphase(ds) { edit('settings/main', o => { o.phases = (o.phases || []).filter(x => x.date !== ds.d); }) && render(); },
   tsec(ds) { S.tsec = ds.v; render(); scrollTo(0, 0); },
   part(ds, el) { S.part = el.value; render(); },
   mpart(ds) { S.parts = S.parts.includes(ds.k) ? S.parts.filter(k => k !== ds.k) : [...S.parts, ds.k]; render(); },
