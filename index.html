@@ -96,6 +96,7 @@ input:focus{border-color:var(--acc);outline:0}
 .mlink{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none;min-height:56px}.card>h2+.mlink{border-top:0}.mlink>div{flex:1;display:grid;gap:2px}.mlink .sub{margin:0}.mlink .chev{font-size:26px;color:var(--mute)}
 .back{display:inline-flex;align-items:center;min-height:44px;color:var(--acc);font-weight:600;text-decoration:none;font-size:17px;margin-bottom:6px}
 .mparts{flex:1 1 100%;gap:8px}.mparts .chip{min-height:36px;padding:0 12px;font-size:14px;gap:8px}.mparts .chip i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.phase{display:grid;grid-template-columns:12px auto auto minmax(0,1fr) 40px;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--line)}.phase:first-of-type{border-top:0}.phase i{width:10px;height:10px;border-radius:50%}
 .exq{flex:1 1 100%}.exq input{width:100%}.exq .results{max-height:300px;overflow:auto}
 .res{display:flex;justify-content:space-between;gap:8px;text-align:left;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer;font-weight:500}.res small{color:var(--mute);font-size:13px}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
@@ -562,7 +563,8 @@ function vMaint() {
   <div class="chips seg" role="group" aria-label="Window" style="margin-top:12px">${[[14, '2 weeks'], [28, '4 weeks'], [56, '8 weeks']].map(([v, l]) => `<button class="chip" data-a="mwin" data-v="${v}" aria-pressed="${(S.mwin || 28) === v}">${l}</button>`).join('')}</div>
   <div class="addrow" style="margin-top:10px;align-items:center"><label class="sub" for="mstart">Count from</label><input type="date" id="mstart" data-a="mstart" value="${esc(cf)}" max="${today()}" style="flex:1 1 140px">${cf ? '<button class="btn ghost sm" data-a="mstart" data-clear="1">Clear</button>' : ''}</div>
   <details style="margin-top:4px"><summary class="sub" style="font-weight:500">How this works</summary><p class="sub" style="margin:0 0 4px">Average eaten minus your weight trend at 7,700 kcal a kg. It’s most accurate when you weigh in most mornings and log every day fully. One-off spikes are ignored, and a sudden lasting drop or jump (like water) is detected and left out. If a slower water change still throws it, set <b>Count from</b> to after it settled.</p></details>
-  ${ph.length ? `<p class="pdate" style="margin:10px 0 6px">Phases (marked on the weight graph)</p><div class="chips">${ph.map(x => `<span class="chip" style="cursor:default">${PHASES.find(p => p[0] === x.mode)?.[1]} from ${fdate(x.date, {day: 'numeric', month: 'short'})}<button class="x" data-a="rmphase" data-d="${x.date}" aria-label="Remove this phase" style="min-width:28px;min-height:28px">×</button></span>`).join('')}</div>` : ''}</section>`;
+  ${ph.length ? `<p class="pdate" style="margin:16px 0 0">Phases <span class="sub" style="font-weight:400">marked on the weight graph · tap a date to change it</span></p>
+  ${ph.map(x => { const p = PHASES.find(q => q[0] === x.mode); return `<div class="phase"><i style="background:${p?.[2]}"></i><b>${p?.[1]}</b><span class="sub" style="margin:0">from</span><input type="date" data-a="phdate" data-d="${esc(x.date)}" value="${esc(x.date)}" max="${today()}" aria-label="${p?.[1]} start date"><button class="x" data-a="rmphase" data-d="${esc(x.date)}" aria-label="Remove this phase">×</button></div>`; }).join('')}` : ''}</section>`;
 }
 // micronutrients you're short on: average of the last 7 full days with food logged, ticked supplements included
 function vMissing() {
@@ -794,6 +796,8 @@ const A = {
   mstart(ds, el) { if (el.tagName === 'BUTTON' && !ds.clear) return; const v = ds.clear ? '' : el.value; edit('settings/main', o => { if (v) o.mstart = v; else delete o.mstart; }) && render(); },
   // switching goal starts a phase today (a second switch the same day just replaces it)
   mode(ds) { edit('settings/main', o => { const ph = (o.phases || []).filter(x => x.date !== today()).sort((a, b) => a.date < b.date ? -1 : 1); if ((ph.at(-1)?.mode || 'maint') !== ds.v) ph.push({date: today(), mode: ds.v}); o.phases = ph; }) && render(); },
+  // move a phase's start (e.g. the cut really began on the 16th); a phase already on that day is replaced
+  phdate(ds, el) { const v = el.value; if (!v || v === ds.d) return; edit('settings/main', o => { const ph = (o.phases || []).filter(x => x.date !== v); const me = ph.find(x => x.date === ds.d); if (me) me.date = v; o.phases = ph.sort((a, b) => a.date < b.date ? -1 : 1); }) && render(); },
   rmphase(ds) { edit('settings/main', o => { o.phases = (o.phases || []).filter(x => x.date !== ds.d); }) && render(); },
   tsec(ds) { S.tsec = ds.v; render(); scrollTo(0, 0); },
   mpart(ds) { S.parts = S.parts.includes(ds.k) ? S.parts.filter(k => k !== ds.k) : [...S.parts, ds.k]; render(); },
@@ -895,7 +899,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let uid = null, email = '';
 // cache = the server's copy; S.d = what the screen shows (the server's copy plus edits not saved yet)
 const cache = new Map(), urls = new Map();
-let loadedOnce = false, readyTimer = 0;
+let loadedOnce = false, readyTimer = 0, saveSeq = 0;
+const touched = new Map(); // path → number of the save that last wrote it
 function sync(fresh) {
   for (const [p, d] of cache) if (!dirty.has(p)) S.d[p] = structuredClone(d);
   for (const p of Object.keys(S.d)) if (!cache.has(p) && !dirty.has(p)) delete S.d[p];
@@ -903,15 +908,18 @@ function sync(fresh) {
   schedule();
 }
 async function loadAll() {
-  const rows = [];
+  const since = saveSeq, rows = [];
   for (let from = 0; ; from += 1000) {
     const {data, error} = await sb.from('docs').select('path,data').order('path').range(from, from + 999); // a fixed order, or pages can skip or repeat rows
     if (error) throw error; rows.push(...data); if (data.length < 1000) break;
   }
-  cache.clear(); rows.forEach(r => cache.set(r.path, r.data)); loadedOnce = true; sync(true);
+  // anything saved while this load was on the way is newer than what it fetched, so keep that instead
+  const next = new Map(rows.map(r => [r.path, r.data]));
+  for (const [p, n] of touched) if (n > since) { if (cache.has(p)) next.set(p, cache.get(p)); else next.delete(p); }
+  cache.clear(); next.forEach((d, p) => cache.set(p, d)); loadedOnce = true; sync(true);
 }
-async function saveDoc(path, data) { const {error} = await sb.from('docs').upsert({user_id: uid, path, data, updated_at: new Date().toISOString()}, {onConflict: 'user_id,path'}); if (error) throw error; cache.set(path, data); }
-async function removeDoc(path) { const {error} = await sb.from('docs').delete().eq('path', path); if (error) throw error; cache.delete(path); }
+async function saveDoc(path, data) { const {error} = await sb.from('docs').upsert({user_id: uid, path, data, updated_at: new Date().toISOString()}, {onConflict: 'user_id,path'}); if (error) throw error; cache.set(path, data); touched.set(path, ++saveSeq); }
+async function removeDoc(path) { const {error} = await sb.from('docs').delete().eq('path', path); if (error) throw error; cache.delete(path); touched.set(path, ++saveSeq); }
 assets = {
   async upload(blob) { const id = rid() + '.jpg'; const {error} = await sb.storage.from('photos').upload(uid + '/' + id, blob, {contentType: 'image/jpeg'}); if (error) throw error; return {id}; },
   async delete(id) { await sb.storage.from('photos').remove([uid + '/' + id]); },
@@ -943,7 +951,8 @@ function connect() {
   }).subscribe();
   // phones pause background tabs: refresh whenever the app comes back to the front
   // edits wait until that reload lands, so a stale copy of a day can't be saved over what another device added meanwhile
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.ready = false; loadAll().then(() => { S.err = ''; }).catch(e => { S.ready = true; fail(e); }); } });
+  // on bad signal the reload can hang for a minute, so after 4 s edits open again on the copy already on screen
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.ready = false; setTimeout(() => { if (!S.ready) { S.ready = true; schedule(); } }, 4000); loadAll().then(() => { S.err = ''; }).catch(e => { S.ready = true; fail(e); }); } });
 }
 {
   const [t, sub = null] = location.hash.slice(1).split('/'); S.tab = VIEWS.includes(t) ? t : 'today'; S.sset = sub;
