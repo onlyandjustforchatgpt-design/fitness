@@ -130,7 +130,8 @@ input:focus{border-color:var(--acc);outline:0}
 .empty{color:var(--mute);padding:6px 0}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:30;opacity:0;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1}
-details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none}details summary::-webkit-details-marker{display:none}
+details summary::after{content:'';flex:none;width:9px;height:9px;border-right:2.5px solid var(--acc);border-bottom:2.5px solid var(--acc);transform:translateY(-3px) rotate(45deg);transition:transform .2s}details[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media(prefers-reduced-motion:no-preference){.track i{transition:width .35s}#toast{transition:opacity .2s}}
 </style>
