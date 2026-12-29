@@ -31,7 +31,7 @@ p{margin:0}
 nav{position:fixed;inset:auto 0 0 0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-top:1px solid var(--line);padding:4px 2px calc(4px + env(safe-area-inset-bottom));z-index:5}
 nav[hidden]{display:none}
 nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:13px;color:var(--mute);text-decoration:none;min-height:52px;border-radius:12px}
-nav a[aria-current=page]{color:var(--acc);font-weight:600}
+nav a[aria-current=page]{color:var(--acc);font-weight:700;background:color-mix(in srgb,var(--acc) 16%,transparent)}
 nav svg,.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:900px){nav{inset:0 auto 0 0;width:92px;grid-template-columns:1fr;grid-auto-rows:76px;align-content:start;padding:24px 6px;border-top:0;border-right:1px solid var(--line)}body{padding-left:92px}main{padding-bottom:48px}}
 .datebar{display:flex;align-items:center;gap:8px;margin:8px 0}
@@ -235,6 +235,8 @@ const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id =>
 const list_names = () => { const d = day(); return (chosenSplit()?.ex || []).map(e => d.tr?.swap?.[e.name] || e.name); };
 const exNames = () => [...new Set([...splitDays().flatMap(s => (s.ex || []).map(e => e.name)), ...days().flatMap(d => [...Object.keys(d.tr?.ex || {}), ...Object.values(d.tr?.swap || {})])].filter(Boolean))];
 // unit: from the split, else the one last typed for a swapped-in exercise
+// volume: a plate is 20 kg and the number is per side, so 3 plates = 120 kg (bar/machine weight ignored)
+const volKg = u => /plate/i.test(u || '') ? 40 : 1;
 const exUnit = (n, dflt = 'kg') => splitDays().flatMap(s => s.ex || []).find(e => e.name === n)?.unit || days().map(d => d.tr?.unit?.[n]).filter(Boolean).pop() || dflt;
 // heaviest set; ties go to the one with more reps
 const topSet = sets => (sets || []).filter(x => x && has(x.kg) && has(x.reps)).reduce((b, x) => !b || +x.kg > +b.kg || (+x.kg === +b.kg && +x.reps > +b.reps) ? x : b, null);
@@ -403,12 +405,12 @@ const CHARTS = [
   ['macros', 'Protein, carbs and fat', 'g', 0, () => ['p', 'c', 'f'].map(k => ({pts: pts(d => { const t = totals(d.id); return t.kcal ? t[k] : null; }), color: `var(--${k})`, label: LAB[k][1]}))],
   ['meas', 'Measurement', 'in', 2, () => [{pts: pts(d => d.m?.[S.part]), color: 'var(--fib)', label: MEAS.find(m => m[0] === S.part)?.[1]}]],
   ['exkg', 'Top set', 'kg', 2, () => [{pts: pts(d => exStat(d, s => Math.max(...s.map(x => +x.kg)))), color: 'var(--acc)', label: 'Heaviest set'}, {pts: pts(d => exStat(d, s => Math.max(...s.map(x => x.kg * (1 + x.reps / 30))))), color: 'var(--mute)', thin: 1, label: 'Estimated 1-rep max'}]],
-  ['exvol', 'Volume', 'kg', 0, () => [{pts: pts(d => exStat(d, s => s.reduce((a, x) => a + x.kg * x.reps, 0))), color: 'var(--f)', label: 'kg × reps'}]],
+  ['exvol', 'Volume', 'kg', 0, () => { const m = volKg(exUnit(S.ex)); return [{pts: pts(d => exStat(d, s => s.reduce((a, x) => a + x.kg * m * x.reps, 0))), color: 'var(--f)', label: 'kg × reps'}]; }],
 ];
 function vTrends() {
   const names = exNames(); if (!names.includes(S.ex)) S.ex = names[0] || '';
   const card = ([key, title, unit, dp, fn, opt = {}]) => {
-    if (key === 'exkg') unit = exUnit(S.ex); if (key === 'exvol') unit = exUnit(S.ex) + ' × reps';
+    if (key === 'exkg') unit = exUnit(S.ex); if (key === 'exvol') unit = (volKg(exUnit(S.ex)) === 1 ? exUnit(S.ex) : 'kg') + ' × reps';
     const ser = fn(), main_ = ser[0].pts, lastV = main_.at(-1), first = main_[0];
     const delta = lastV && first && lastV !== first ? lastV[1] - first[1] : null;
     const sel = key === 'meas' ? `<select id="tr-part" data-a="part" aria-label="Body part">${MEAS.map(([k, l]) => `<option value="${k}" ${k === S.part ? 'selected' : ''}>${l}</option>`).join('')}</select>`
@@ -505,7 +507,7 @@ function render() {
   if (!uid) { main.innerHTML = vLogin(); ovEl.innerHTML = ''; return; }
   main.innerHTML = (S.err ? `<p class="banner">${esc(S.err)}</p>` : '') + `<fieldset ${S.ready ? '' : 'disabled'}>${R[S.tab]()}</fieldset>`;
   ovEl.innerHTML = vOverlay();
-  document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current', a.dataset.tab === S.tab) || a.dataset.tab === S.tab && a.setAttribute('aria-current', 'page'));
+  document.querySelectorAll('nav a').forEach(a => a.dataset.tab === S.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   live(); if (S.tab === 'trends') drawCharts(); fillPhotos();
 }
 const typing = () => { const a = document.activeElement; return drag || a && main.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
