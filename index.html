@@ -671,6 +671,9 @@ function vSetup() {
       <div class="perrow"><label class="sub" for="${esc(path)}-per">Numbers below are per</label>${numIn(path + '-per', 'per', o.per, '100', 'aria-describedby="' + esc(path) + '-perh"', path)}<span class="sub">g</span></div>
       <p class="sub" id="${esc(path)}-perh" style="margin:0">Copy the label as it is: per serving (put the serving weight here) or per pack (e.g. 1700). The app works out per 100 g. Raw weight.</p>${nutForm(path, o, '')}`}
       <button class="btn ghost warn" data-a="delitem" data-p="${esc(path)}">${twice('del' + path, 'Delete')}</button></div>` : ''}`;
+  // a new food or recipe stays at the top of its list until Done
+  const nof = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const frows = keep => foods().filter(keep).sort((a, b) => ('foods/' + b.id === S.fresh) - ('foods/' + a.id === S.fresh)).map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g${+f.serv && f.ing ? ` · ${fmt(f.kcal * f.serv / 100)} kcal a serving` : ''}`)).join('');
   const SEC = {
   split: `  <section class="card" id="s-split"><div class="head"><h2>Training split</h2><button class="btn sm" data-a="newday">+ Day</button></div>
   <p class="sub">Days run in this order. Train suggests the day after the last one you logged. Renaming an exercise starts a new history for it.</p>
@@ -687,8 +690,10 @@ function vSetup() {
       <button class="x" data-a="mvex" data-id="${esc(s.id)}" data-i="${i}" aria-label="Move exercise up" ${i ? '' : 'disabled'}>↑</button>
       <button class="x" data-a="rmex" data-id="${esc(s.id)}" data-i="${i}" aria-label="Remove exercise">×</button></div>`).join('')}
     <button class="btn ghost sm" style="margin-top:8px" data-a="addsex" data-id="${esc(s.id)}">+ Exercise</button></div>`).join('') || `<p class="empty">No days yet. Add your first training day.</p>`}</section>`,
-  foods: `<section class="card" id="s-foods"><div class="head"><h2>Foods</h2><span style="display:flex;gap:8px"><button class="btn ghost sm" data-a="newrecipe">+ Recipe</button><button class="btn sm" data-a="newfood">+ Food</button></span></div>
-  ${[...foods()].sort((a, b) => ('foods/' + b.id === S.fresh) - ('foods/' + a.id === S.fresh)).map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${f.ing ? 'Recipe · ' : ''}${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet</p>`}</section>`,
+  foods: `<section class="card" id="s-foods"><div class="head"><h2>Foods</h2><button class="btn sm" data-a="newfood">+ Food</button></div>
+  ${frows(f => !f.ing) || `<p class="empty">No foods yet</p>`}</section>`,
+  recipes: `<section class="card" id="s-recipes"><div class="head"><h2>Recipes</h2><button class="btn sm" data-a="newrecipe">+ Recipe</button></div>
+  ${frows(f => f.ing) || `<p class="empty">No recipes yet. A recipe adds up its ingredients, so you can log a homemade meal in one go.</p>`}</section>`,
   supps: `<section class="card" id="s-supps"><div class="head"><h2>Supplements</h2><button class="btn sm" data-a="newsupp">+ Supplement</button></div>
   ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + suppNote(s), '', 'supp')).join('') || `<p class="empty">No supplements yet</p>`}</section>`,
   muscles: `<section class="card" id="s-muscles"><h2>Muscles</h2><p class="sub">Which muscles each exercise works, for Trends → Sets per muscle. Guessed from the name; tap Edit to change one.</p>
@@ -711,7 +716,7 @@ function vSetup() {
   const group = (title, rows) => `<section class="card"><h2>${title}</h2>${rows}</section>`;
   return `<h1>Setup</h1>
   ${group('Training', link('split', 'Training split', `${sp.length} day${sp.length === 1 ? '' : 's'} · ${sp.reduce((a, x) => a + (x.ex || []).length, 0)} exercises`) + link('muscles', 'Muscles', unset ? `<b>${unset} exercise${unset > 1 ? 's' : ''} not set</b>` : `${nEx.length} exercises tagged`))}
-  ${group('Food', link('foods', 'Foods', `${foods().length} foods`) + link('targets', 'Daily targets', `${fmt(Tg.kcal)} kcal · ${fmt(Tg.p)} g protein · micronutrients`))}
+  ${group('Food', link('foods', 'Foods', nof(foods().filter(f => !f.ing).length, 'food')) + link('recipes', 'Recipes', nof(foods().filter(f => f.ing).length, 'recipe')) + link('targets', 'Daily targets', `${fmt(Tg.kcal)} kcal · ${fmt(Tg.p)} g protein · micronutrients`))}
   ${group('Daily', link('supps', 'Supplements', `${supps().length} supplements`) + link('home', 'Today screen', hid ? `${hid} card${hid > 1 ? 's' : ''} hidden` : 'Choose cards and bars'))}
   ${group('Account', link('account', 'Account', esc(email)))}`;
 }
