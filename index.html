@@ -90,6 +90,7 @@ input:focus{border-color:var(--acc);outline:0}
 .item .fn{font-weight:600}.item .ik{grid-column:1;color:var(--mute);font-size:14px;margin-top:-6px}
 .item input{text-align:right;width:76px;font:600 19px "Barlow Condensed",sans-serif}.item .field{grid-row:span 2}.item .x{grid-row:span 2}
 .addrow{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.addrow input{flex:1 1 200px}
+.perrow{display:flex;align-items:center;gap:8px}.perrow input{width:96px}
 .results{display:grid;gap:4px;margin-top:6px}.results[hidden]{display:none}
 .mus{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:4px 16px;align-items:center;font-size:15px}.mus .h{font-size:12px;color:var(--mute);text-align:right}.mus .num{text-align:right;font:600 18px "Barlow Condensed",sans-serif}.mus span.num{color:var(--mute);font-weight:500}.mus .track{grid-column:1/-1;height:5px;margin-bottom:6px}
 .chips.tsec{margin-bottom:8px}.chips.tsec .chip{min-height:44px;font-size:16px}
@@ -242,6 +243,19 @@ addEventListener('online', flushAll);
 // ---------- derived ----------
 const grams = it => { const f = doc('foods/' + it?.food); return it && has(it.s) && +f?.serv ? it.s * f.serv : +it?.g || 0; };
 const servLabel = f => f?.servName || 'serving';
+// foods are stored per 100 g; o.per is the weight the label numbers are for (a 45 g serving, a 1700 g pack).
+// Changing it keeps the numbers on screen and changes what they mean.
+function setPer(o, v) { const old = +o.per || 100, nw = v > 0 ? v : 100;
+  for (const [k] of NUT) if (has(o[k])) o[k] = o[k] * old / nw;
+  if (nw === 100) delete o.per; else o.per = nw; }
+const perShown = (o, k) => has(o[k]) ? Math.round(o[k] * (+o.per || 100) / 100 * 1000) / 1000 : undefined;
+// recipe: per 100 g from its ingredients. The cooked weight, if weighed, replaces the raw total (cooking loses water)
+const rawW = o => (o.ing || []).reduce((a, x) => a + (+x.g || 0), 0);
+function cook(o) {
+  const ing = (o.ing || []).filter(x => doc('foods/' + x.food)), w = +o.cooked || rawW(o);
+  for (const [k] of NUT) { const t = ing.reduce((a, x) => a + (+doc('foods/' + x.food)[k] || 0) * (+x.g || 0) / 100, 0); if (w && t) o[k] = t * 100 / w; else delete o[k]; }
+  if (+o.yield > 0 && w) o.serv = w / o.yield; else delete o.serv;
+}
 // supplements: 'Nutrients per dose' if filled in, else read from the name and dose text (e.g. Vitamin D + "5000 IU")
 const SUPN = [[/vit(amin)?\.?\s*d\b|\bd3\b/, 'vd'], [/vit(amin)?\.?\s*c\b/, 'vc'], [/vit(amin)?\.?\s*k\b|\bk2\b/, 'vk'], [/vit(amin)?\.?\s*b12|\bb12\b/, 'b12'], [/vit(amin)?\.?\s*e\b/, 've'], [/vit(amin)?\.?\s*a\b/, 'va'],
   [/zinc/, 'zn'], [/magnesium/, 'mg'], [/fish oil|omega|krill/, 'om3'], [/calcium/, 'ca'], [/iron\b/, 'fe'], [/selenium/, 'se'], [/potassium/, 'k'], [/folate|folic/, 'b9']];
@@ -311,6 +325,8 @@ const dateBar = () => {
 
 // ---------- live fragments (no inputs inside) ----------
 const LIVE = {
+  recipe(path) { const o = doc(path); if (!o) return '';
+    return `Raw total ${fmt(rawW(o))} g. Per 100 g: ${fmt(o.kcal)} kcal · P ${fmt(o.p, 1)} · C ${fmt(o.c, 1)} · F ${fmt(o.f, 1)}${+o.serv ? `<br>Per serving (${fmt(o.serv)} g): ${fmt(o.kcal * o.serv / 100)} kcal · P ${fmt(o.p * o.serv / 100, 1)} · C ${fmt(o.c * o.serv / 100, 1)} · F ${fmt(o.f * o.serv / 100, 1)}` : ''}`; },
   hero() {
     const t = totals(S.date), T = tg(), left = T.kcal - t.kcal;
     return `<p class="lbl">${left >= 0 ? 'Calories left' : 'Calories over'}</p><div class="big">${fmt(Math.abs(left))}</div>
@@ -624,11 +640,23 @@ const chartRO = new ResizeObserver(() => S.tab === 'trends' && drawCharts()); ch
 
 // ---------- setup ----------
 function nutForm(path, o, prefix, note) {
-  return `<div class="tgrid">${NUT.map(([k, l, u]) => `<div><label for="${esc(path)}-${k}">${l} (${u})</label>${numIn(`${path}-${k}`, prefix + k, get(o, prefix + k), '', '', path)}</div>`).join('')}</div>${note ? `<p class="sub">${note}</p>` : ''}`;
+  return `<div class="tgrid">${NUT.map(([k, l, u]) => `<div><label for="${esc(path)}-${k}">${l} (${u})</label>${numIn(`${path}-${k}`, prefix + k, prefix ? get(o, prefix + k) : perShown(o, k), '', '', path)}</div>`).join('')}</div>${note ? `<p class="sub">${note}</p>` : ''}`;
 }
 const suppNote = s => { if (Object.values(s.n || {}).some(has)) return ' · counts toward micros';
   const a = autoN(s); if (a) return ` · counts as ${esc(LAB[a.k][1])} ${fmt(a.n[a.k], 1)} ${LAB[a.k][2]}${a.est ? ' (estimated: put the EPA+DHA from the label in the dose or Nutrients box)' : ''}`;
   return SUPN.some(([re]) => re.test((s.name || '').toLowerCase())) ? ' · <b>not counted yet: put an amount like 25 µg or 500 mg in the dose</b>' : ''; };
+function recipeForm(path, o) {
+  const p = esc(path), raw = rawW(o);
+  return `<div><p class="sub" style="margin:0 0 6px">Ingredients (raw weight)</p>
+    ${(o.ing || []).map((x, i) => `<div class="item"><span class="fn">${esc(doc('foods/' + x.food)?.name || 'Deleted food')}</span>
+      <div class="field">${numIn(`${path}-ing${i}`, `ing|${i}|g`, x.g, 'g', 'aria-label="Grams"', path)}</div>
+      <button class="x" data-a="rming" data-p="${p}" data-i="${i}" aria-label="Remove ingredient">×</button></div>`).join('') || '<p class="empty">No ingredients yet</p>'}
+    <div class="addrow"><input data-search="ing" type="search" placeholder="+ Add ingredient: type to search" autocomplete="off" aria-label="Add an ingredient"></div><div class="results" id="res-ing" hidden></div></div>
+  <div class="tgrid"><div><label class="sub" for="${p}-cooked">Cooked weight (g)</label>${numIn(path + '-cooked', 'cooked', o.cooked, raw ? fmt(raw) : 'optional', '', path)}</div>
+    <div><label class="sub" for="${p}-yield">Makes servings</label>${numIn(path + '-yield', 'yield', o.yield, 'e.g. 4', '', path)}</div></div>
+  <p class="sub" style="margin:0">Weigh the whole pot once it's cooked for the most accurate numbers; leave it empty to use the raw total. With servings, you can log it as 1 serving.</p>
+  <p class="sub" style="margin:0" data-live="recipe:${p}"></p>`;
+}
 function vSetup() {
   const T = doc('settings/main')?.t || {}, sp = splitDays();
   const row = (path, o, title, sub, editKey, kind) => `<div class="frow"><div><b>${esc(title)}</b><p class="sub" style="margin:0">${sub}</p></div><button class="btn ghost sm" data-a="toggle" data-p="${esc(path)}">${S.edit === path ? 'Done' : 'Edit'}</button></div>
@@ -637,8 +665,11 @@ function vSetup() {
       ${kind === 'supp' ? `<div><label class="sub" for="${esc(path)}-dose">Dose</label>${txtIn(path + '-dose', 'dose', o.dose, 'e.g. 2 capsules, 25 µg', path)}</div>
         <div><p class="sub" style="margin:0 0 6px">When you take it</p><div class="chips">${SLOTS.map(([sl, l]) => `<button class="chip" data-a="suppslot" data-p="${esc(path)}" data-s="${sl}" aria-pressed="${slotsOf(o).includes(sl)}">${l}</button>`).join('')}</div></div>
         <details ${Object.keys(o.n || {}).length ? 'open' : ''}><summary>Nutrients per dose (optional)</summary>${nutForm(path, o, 'n|', 'Each tick adds these amounts to your micronutrient totals, so taking it morning and night counts twice. Read them off the bottle label.')}</details>`
+      : o.ing ? recipeForm(path, o)
       : `<div class="tgrid"><div><label class="sub" for="${esc(path)}-serv">Serving size (g)</label>${numIn(path + '-serv', 'serv', o.serv, 'e.g. 42', '', path)}</div><div><label class="sub" for="${esc(path)}-sn">Serving name</label>${txtIn(path + '-sn', 'servName', o.servName, 'e.g. bar, egg, can', path)}</div></div>
-      <p class="sub" style="margin:0">With a serving size, you can log this food in servings as well as grams. Nutrients below are per 100 g, raw weight.${o.src ? ' Source: ' + esc(o.src) : ''}</p>${nutForm(path, o, '')}`}
+      <p class="sub" style="margin:0">With a serving size, you can log this food in servings as well as grams.${o.src ? ' Source: ' + esc(o.src) : ''}</p>
+      <div class="perrow"><label class="sub" for="${esc(path)}-per">Numbers below are per</label>${numIn(path + '-per', 'per', o.per, '100', 'aria-describedby="' + esc(path) + '-perh"', path)}<span class="sub">g</span></div>
+      <p class="sub" id="${esc(path)}-perh" style="margin:0">Copy the label as it is: per serving (put the serving weight here) or per pack (e.g. 1700). The app works out per 100 g. Raw weight.</p>${nutForm(path, o, '')}`}
       <button class="btn ghost warn" data-a="delitem" data-p="${esc(path)}">${twice('del' + path, 'Delete')}</button></div>` : ''}`;
   const SEC = {
   split: `  <section class="card" id="s-split"><div class="head"><h2>Training split</h2><button class="btn sm" data-a="newday">+ Day</button></div>
@@ -656,8 +687,8 @@ function vSetup() {
       <button class="x" data-a="mvex" data-id="${esc(s.id)}" data-i="${i}" aria-label="Move exercise up" ${i ? '' : 'disabled'}>↑</button>
       <button class="x" data-a="rmex" data-id="${esc(s.id)}" data-i="${i}" aria-label="Remove exercise">×</button></div>`).join('')}
     <button class="btn ghost sm" style="margin-top:8px" data-a="addsex" data-id="${esc(s.id)}">+ Exercise</button></div>`).join('') || `<p class="empty">No days yet. Add your first training day.</p>`}</section>`,
-  foods: `<section class="card" id="s-foods"><div class="head"><h2>Foods</h2><button class="btn sm" data-a="newfood">+ Food</button></div>
-  ${[...foods()].sort((a, b) => ('foods/' + b.id === S.fresh) - ('foods/' + a.id === S.fresh)).map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet</p>`}</section>`,
+  foods: `<section class="card" id="s-foods"><div class="head"><h2>Foods</h2><span style="display:flex;gap:8px"><button class="btn ghost sm" data-a="newrecipe">+ Recipe</button><button class="btn sm" data-a="newfood">+ Food</button></span></div>
+  ${[...foods()].sort((a, b) => ('foods/' + b.id === S.fresh) - ('foods/' + a.id === S.fresh)).map(f => row('foods/' + f.id, f, f.name || 'Unnamed', `${f.ing ? 'Recipe · ' : ''}${fmt(f.kcal)} kcal · P ${fmt(f.p, 1)} · C ${fmt(f.c, 1)} · F ${fmt(f.f, 1)} per 100 g`)).join('') || `<p class="empty">No foods yet</p>`}</section>`,
   supps: `<section class="card" id="s-supps"><div class="head"><h2>Supplements</h2><button class="btn sm" data-a="newsupp">+ Supplement</button></div>
   ${supps().map(s => row('supps/' + s.id, s, s.name || 'Unnamed', esc(s.dose || 'No dose set') + ' · ' + slotsOf(s).map(x => SLOTS.find(y => y[0] === x)[1]).join(', ') + suppNote(s), '', 'supp')).join('') || `<p class="empty">No supplements yet</p>`}</section>`,
   muscles: `<section class="card" id="s-muscles"><h2>Muscles</h2><p class="sub">Which muscles each exercise works, for Trends → Sets per muscle. Guessed from the name; tap Edit to change one.</p>
@@ -813,6 +844,10 @@ const A = {
   delitem(ds) { confirm2('del' + ds.p, () => { del(ds.p); if (S.edit === ds.p) S.edit = null; }); },
   // a new food stays at the top of the list until you tap Done, then it sorts alphabetically
   newfood() { const p = 'foods/' + rid(); if (edit(p, o => { o.name = 'New food'; })) { S.edit = S.fresh = p; render(); scrollTo(0, 0); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
+  newrecipe() { const p = 'foods/' + rid(); if (edit(p, o => { o.name = 'New recipe'; o.ing = []; })) { S.edit = S.fresh = p; render(); scrollTo(0, 0); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
+  adding(ds) { const p = S.edit; if (!p || !edit(p, o => { (o.ing ||= []).push({food: ds.id, g: 100}); cook(o); })) return; render();
+    const inp = $(`#${CSS.escape(`${p}-ing${doc(p).ing.length - 1}`)}`); inp?.focus(); inp?.select(); },
+  rming(ds) { edit(ds.p, o => { o.ing.splice(+ds.i, 1); cook(o); }) && render(); },
   newsupp() { const p = 'supps/' + rid(); if (edit(p, o => { o.name = 'New supplement'; o.order = Math.max(0, ...supps().map(s => s.order ?? 0)) + 1; })) { S.edit = p; render(); $(`#${CSS.escape(p + '-name')}`)?.select(); } },
   newday() { const sp = splitDays(), id = rid(); edit('split/' + id, o => { o.name = 'Day ' + (sp.length + 1); o.order = Math.max(0, ...sp.map(s => s.order ?? 0)) + 1; o.ex = []; }) && render(); },
   mvday(ds) {
@@ -843,8 +878,8 @@ document.addEventListener('change', e => {
 });
 // food search: filtered results under the box, all foods when it's empty
 const showRes = el => { const m = el.dataset.search, box = $('#res-' + m), q = el.value.trim().toLowerCase();
-  const fs = foods().filter(f => (f.name || '').toLowerCase().includes(q)).slice(0, 8);
-  box.innerHTML = fs.map(f => `<button class="res" data-a="addfood" data-m="${m}" data-id="${esc(f.id)}">${esc(f.name)}${+f.serv ? `<small>${esc(servLabel(f))}</small>` : ''}</button>`).join('') || `<p class="empty">No match. Add it in Setup → Foods.</p>`;
+  const fs = foods().filter(f => (f.name || '').toLowerCase().includes(q) && 'foods/' + f.id !== (m === 'ing' && S.edit)).slice(0, 8);
+  box.innerHTML = fs.map(f => `<button class="res" data-a="${m === 'ing' ? 'adding' : 'addfood'}" data-m="${m}" data-id="${esc(f.id)}">${esc(f.name)}${+f.serv ? `<small>${esc(servLabel(f))}</small>` : ''}</button>`).join('') || `<p class="empty">No match. Add it in Setup → Foods.</p>`;
   box.hidden = false; };
 main.addEventListener('focusin', e => { if (e.target.dataset?.search) showRes(e.target); if (e.target.dataset?.exq) { e.target.select(); showExq(e.target); } });
 const showExq = el => { const q = el.value.trim().toLowerCase(), all = exNames(), ns = q && q !== S.ex.toLowerCase() ? all.filter(n => n.toLowerCase().includes(q)) : all;
@@ -863,7 +898,12 @@ main.addEventListener('input', e => {
   let v = el.value;
   if (el.dataset.t === 'n') { v = v.trim() === '' ? undefined : parseFloat(v.replace(',', '.')); if (Number.isNaN(v)) return; }
   else if (/name$/.test(k)) v = v.replace(/\|/g, '');
-  edit(path, o => { setPath(o, k, v); if (k.startsWith('tr|ex|') && !o.tr.day) { const c = chosenSplit(); if (c) o.tr.day = c.id; } });
+  const food = path.startsWith('foods/');
+  if (food && k === 'per' && v === 0) return; // mid-typing "0.5"
+  edit(path, o => { if (food && k === 'per') setPer(o, v); else setPath(o, k, food && LAB[k] && has(v) ? v * 100 / (+o.per || 100) : v);
+    if (o.ing) cook(o); if (k.startsWith('tr|ex|') && !o.tr.day) { const c = chosenSplit(); if (c) o.tr.day = c.id; } });
+  // recipes that use this food follow its new numbers
+  if (food) for (const r of foods()) if (r.ing?.some(x => x.food === path.slice(6))) edit('foods/' + r.id, cook);
   live();
 });
 document.addEventListener('keydown', e => {

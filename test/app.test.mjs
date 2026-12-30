@@ -9,7 +9,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = html.search(/<script>\r?\n\{/); assert.ok(start > 0, 'app script not found');
 let js = html.slice(html.indexOf('{', start), html.lastIndexOf('</script>'));
 // hand the functions under test out of the app's block scope (the script ends with the block's closing brace)
-js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB};\n}';
+js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB, setPer, perShown, cook};\n}';
 
 // a stand-in that accepts any property, call or `new` and returns itself: enough for the DOM and Supabase at startup
 const any = new Proxy(function () {}, {
@@ -22,7 +22,7 @@ const ctx = {document: any, window: any, supabase: any, ResizeObserver: any, DOM
   setTimeout, clearTimeout, structuredClone, console};
 vm.createContext(ctx);
 vm.runInContext(js, ctx); // throws on any startup error, e.g. using something before it is defined
-const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath} = ctx.T;
+const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, setPer, perShown: shown, cook, totals} = ctx.T;
 
 const plain = x => x == null ? x : JSON.parse(JSON.stringify(x)); // objects from the app's sandbox compare as plain data
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -93,6 +93,23 @@ t('maintenance removes a sudden 2.5 kg water drop', () => {
 });
 t('maintenance waits for enough data', () => {
   S.d = {}; S.mwin = 28; assert.equal(maintenance().need, 1);
+});
+
+t('label per 45 g serving is stored per 100 g', () => {
+  const o = {}; setPer(o, 45); o.kcal = 180 * 100 / 45;                       // typed 180 kcal per 45 g
+  assert.equal(o.kcal, 400); assert.equal(shown(o, 'kcal'), 180);
+  setPer(o, 1700); assert.equal(shown(o, 'kcal'), 180);                      // changing the weight keeps the number on screen
+  setPer(o, undefined); assert.equal(o.per, undefined); assert.equal(shown(o, 'kcal'), 180);
+});
+t('recipe works out per 100 g and per serving', () => {
+  S.d = {'foods/rice': {name: 'Rice', kcal: 360, c: 80}, 'foods/chick': {name: 'Chicken', kcal: 120, p: 23}};
+  const r = {ing: [{food: 'rice', g: 500}, {food: 'chick', g: 1000}, {food: 'gone', g: 50}], yield: 5};
+  cook(r);                                                                    // 1800 + 1200 kcal over 1550 g raw
+  assert.equal(Math.round(r.kcal * 1550 / 100), 3000); assert.equal(r.serv, 310);
+  r.cooked = 1200; cook(r);                                                   // water cooked off: same food, less weight
+  assert.equal(r.kcal, 250); assert.equal(r.p, 23000 / 1200); assert.equal(r.serv, 240);
+  S.d['foods/stew'] = r; S.d['days/2026-01-01'] = {meals: {dinner: [{food: 'stew', s: 1}]}};
+  assert.equal(totals('2026-01-01').kcal, 600);                               // 1 of 5 servings
 });
 
 console.log(`\n${n} checks passed`);
