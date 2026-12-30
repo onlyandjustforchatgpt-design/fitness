@@ -9,7 +9,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = html.search(/<script>\r?\n\{/); assert.ok(start > 0, 'app script not found');
 let js = html.slice(html.indexOf('{', start), html.lastIndexOf('</script>'));
 // hand the functions under test out of the app's block scope (the script ends with the block's closing brace)
-js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB, setPer, perShown, cook};\n}';
+js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB, setPer, perShown, cook, prOf, setTxt};\n}';
 
 // a stand-in that accepts any property, call or `new` and returns itself: enough for the DOM and Supabase at startup
 const any = new Proxy(function () {}, {
@@ -22,7 +22,7 @@ const ctx = {document: any, window: any, supabase: any, ResizeObserver: any, DOM
   setTimeout, clearTimeout, structuredClone, console};
 vm.createContext(ctx);
 vm.runInContext(js, ctx); // throws on any startup error, e.g. using something before it is defined
-const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, setPer, perShown: shown, cook, totals} = ctx.T;
+const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, setPer, perShown: shown, cook, totals, prOf, setTxt} = ctx.T;
 
 const plain = x => x == null ? x : JSON.parse(JSON.stringify(x)); // objects from the app's sandbox compare as plain data
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -110,6 +110,15 @@ t('recipe works out per 100 g and per serving', () => {
   assert.equal(r.kcal, 250); assert.equal(r.p, 23000 / 1200); assert.equal(r.serv, 240);
   S.d['foods/stew'] = r; S.d['days/2026-01-01'] = {meals: {dinner: [{food: 'stew', s: 1}]}};
   assert.equal(totals('2026-01-01').kcal, 600);                               // 1 of 5 servings
+});
+
+t('PR is the best set before today', () => {
+  S.d = {'days/2026-12-01': {tr: {ex: {'Pec deck': [{kg: 20, reps: 8}]}}}, 'days/2026-12-10': {tr: {ex: {'Pec decks': [{kg: 22, reps: 6}, {kg: 22, reps: 7}]}}},
+    'days/2026-12-20': {tr: {ex: {'Pec deck': [{kg: 21, reps: 10}]}}}, 'days/2026-12-30': {tr: {ex: {'Pec deck': [{kg: 30, reps: 5}]}}}};
+  assert.deepEqual(plain(prOf('Pec deck', '2026-12-30')), {id: '2026-12-10', set: {kg: 22, reps: 7}}); // today's 30 doesn't count yet
+  assert.equal(prOf('Pec deck', '2026-12-01'), null);
+  assert.equal(setTxt({kg: 117, reps: 8}, 'kg'), '117 kg × 8');
+  assert.equal(setTxt({kg: 20, reps: 8}, 'stack +'), '20 × 8 (stack +)');
 });
 
 console.log(`\n${n} checks passed`);

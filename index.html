@@ -294,6 +294,10 @@ const exSets = (d, name) => { const k = nk(name); return Object.entries(d.tr?.ex
 const lifted = s => s && (has(s.kg) || has(s.reps));
 const logged = s => lifted(s) || !!s?.done;
 const lastSession = (name, dt = S.date) => { const d = prevWith(dt, x => exSets(x, name).some(logged)); return d && {id: d.id, sets: exSets(d, name)}; };
+// best set before this day: heaviest, ties go to more reps
+const prOf = (name, dt = S.date) => days().filter(d => d.id < dt).reduce((b, d) => { const t = topSet(exSets(d, name)); return t && (!b || +t.kg > +b.set.kg || (+t.kg === +b.set.kg && +t.reps > +b.set.reps)) ? {id: d.id, set: t} : b; }, null);
+// "117 kg × 8", but a unit that isn't one word reads better after: "20 × 8 (stack +)"
+const setTxt = (t, u = 'kg') => /^[a-z]+$/i.test(u || 'kg') ? `${fmt(t.kg, 2)} ${u || 'kg'} × ${fmt(t.reps)}` : `${fmt(t.kg, 2)} × ${fmt(t.reps)} (${u})`;
 const lastGrams = id => { for (const d of days().reverse()) for (const [m] of MEALS) for (const it of d.meals?.[m] || []) if (it?.food === id && has(it.g)) return +it.g; return 100; };
 const allPhotos = () => days().reverse().flatMap(d => (d.photos || []).map(id => ({id, date: d.id})));
 const list_names = () => { const d = day(); return (chosenSplit()?.ex || []).map(e => d.tr?.swap?.[e.name] || e.name); };
@@ -408,7 +412,7 @@ function vTrain() {
     return `<section class="card ex" data-ex="${esc(e.name)}"><div class="head"><span class="grip" aria-hidden="true" title="Drag to reorder">⠿</span>${editing ? `<div class="addrow" style="flex:1"><input id="swapin" list="exlist" value="${esc(e.name)}" placeholder="Exercise you did instead" autocomplete="off" aria-label="Exercise you did instead of ${esc(e.plan)}" style="flex:1 1 140px"><button class="btn sm" data-a="swapok" data-x="${esc(e.plan)}">Done</button></div>` : `<h3>${esc(e.name)}</h3><span class="sub">${target ? esc(e.sets) + (e.reps ? ' × ' + esc(e.reps) : ' sets') : 'extra'}</span>`}</div>
     ${e.orig ? `<div class="swapped"><span>Instead of ${esc(e.orig)}</span><label>Unit ${txtIn(`u-${ei}`, `tr|unit|${e.name}`, d.tr?.unit?.[e.name], e.unit || 'kg', '', 'style="width:90px" aria-label="Weight unit"')}</label><button class="btn ghost sm" data-a="swapok" data-x="${esc(e.plan)}" data-back="1">Undo swap</button></div>` : ''}
     ${e.tick ? `<p class="last">${last ? `Last done ${fdate(last.id)}: ${last.sets.filter(logged).length} set${last.sets.filter(logged).length === 1 ? '' : 's'}` : 'First time logging this'}</p>
-    <div class="ticks">${Array.from({length: rows}, (_, i) => `<button class="chip" data-a="tickset" data-x="${esc(e.name)}" data-i="${i}" aria-pressed="${!!sets[i]?.done}">Set ${i + 1}${sets[i]?.done ? ' ✓' : ''}</button>`).join('')}</div>` : `<p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const t = topSet(last?.sets); return t ? `<br><b>Top set last time: ${fmt(t.kg, 2)} ${esc(e.unit || 'kg')} × ${fmt(t.reps)}</b>` : ''; })()}</p>
+    <div class="ticks">${Array.from({length: rows}, (_, i) => `<button class="chip" data-a="tickset" data-x="${esc(e.name)}" data-i="${i}" aria-pressed="${!!sets[i]?.done}">Set ${i + 1}${sets[i]?.done ? ' ✓' : ''}</button>`).join('')}</div>` : `<p class="last">${last ? `Last (${fdate(last.id)}): ${esc(setsFmt(last.sets))}` : 'First time logging this'}${(() => { const r = prOf(e.name); return r ? `<br><b>PR (${fdate(r.id)}): ${esc(setTxt(r.set, e.unit))}</b>` : ''; })()}</p>
     <div class="sets"><span class="h">Set</span><span class="h">${esc(e.unit || 'kg')}</span><span class="h">Reps</span>
     ${Array.from({length: rows}, (_, i) => `<span class="h">${i + 1}</span>
       ${numIn(`s-${ei}-${i}-kg`, `tr|ex|${e.name}|${i}|kg`, sets[i]?.kg, last?.sets?.[i]?.kg ?? '', `aria-label="Set ${i + 1} kilograms"`)}
