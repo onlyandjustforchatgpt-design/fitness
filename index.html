@@ -777,6 +777,11 @@ const drop = () => { if (!drag || drag.done) return; drag.done = true; cancelAni
     if (moved) edit(dayP(), o => { (o.tr ||= {}).order = order; }); render(); }, 220); };
 main.addEventListener('pointerup', drop); main.addEventListener('pointercancel', drop);
 const schedule = () => typing() ? (pendingRender = true) : render();
+// iOS home-screen apps sometimes leave the visible screen out of line with the page after the keyboard closes,
+// so the fixed nav drifts with the scroll. Keep it on the bottom of what's on screen (no-op when they line up).
+const vv = window.visualViewport, navEl = document.querySelector('nav');
+if (vv && navEl) { const pin = () => { const d = Math.round(vv.offsetTop + vv.height - innerHeight); navEl.style.transform = d && !typing() ? `translateY(${d}px)` : ''; };
+  vv.addEventListener('resize', pin); vv.addEventListener('scroll', pin); addEventListener('scroll', pin, {passive: true}); main.addEventListener('focusout', () => setTimeout(pin, 300)); }
 main.addEventListener('focusout', e => { if (e.target.dataset?.k?.startsWith('tr|unit|')) pendingRender = true; setTimeout(() => { if (pendingRender && !typing()) render(); }, 0); });
 
 // ---------- actions ----------
