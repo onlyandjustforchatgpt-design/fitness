@@ -128,7 +128,8 @@ input:focus{border-color:var(--acc);outline:0}
 .ovbar .btn{background:rgb(255 255 255 / .14);color:#fff}
 .ov img{flex:1;min-height:0;object-fit:contain;width:100%}
 .ovnav{display:flex;justify-content:space-between;padding:8px 12px}.ovnav .round{background:rgb(255 255 255 / .14);color:#fff}
-.chart{width:100%;height:200px;display:block;margin-top:8px;overflow:visible}
+.chart{width:100%;height:200px;display:block;margin-top:8px;overflow:visible;touch-action:pan-y;cursor:crosshair}
+.cw{position:relative;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.tip{position:absolute;bottom:calc(100% - 4px);z-index:2;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:14px;line-height:1.4;white-space:nowrap;box-shadow:0 4px 14px rgb(0 0 0/.18)}.tip b{display:block;font-weight:600}.tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}.chart .hl{stroke:var(--mute);stroke-width:1}
 .chart text{fill:var(--mute);font:13px Barlow,sans-serif}
 .chart .g{stroke:var(--line);stroke-width:1}
 .chart .mk{stroke-width:1.5;stroke-dasharray:3 3}
@@ -619,7 +620,7 @@ function vTrends() {
     return `<section class="card"><div class="head"><h2>${title}</h2>${sel}</div>
     <div class="stat"><span class="num">${lastV ? fmt(lastV[1], dp) : '–'}</span><span class="sub">${unit}${lastV ? ' · ' + fdate(lastV[0]) : ''}</span>${delta != null ? `<span class="sub">${delta > 0 ? '+' : '−'}${fmt(Math.abs(delta), dp)} over this range</span>` : ''}</div>
     ${ser.length > 1 ? `<div class="legend">${ser.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>` : ''}
-    <svg class="chart" data-chart="${key}" role="img" aria-label="${title} over time"></svg></section>`;
+    <div class="cw"><svg class="chart" data-chart="${key}" role="img" aria-label="${title} over time. Touch and slide to read each day"></svg><div class="tip" hidden></div></div></section>`;
   };
   const sec = S.tsec || 'food', inSec = k => TSEC[sec].includes(k);
   return `<h1>Trends</h1><div class="chips seg tsec" role="group" aria-label="Section">${[['food', 'Food'], ['train', 'Training'], ['body', 'Body']].map(([k, l]) => `<button class="chip" data-a="tsec" data-v="${k}" aria-pressed="${sec === k}">${l}</button>`).join('')}</div>
@@ -643,14 +644,33 @@ function plot(c, W, H) {
   if (c.target != null) s += `<line class="tgt" x1="${L}" x2="${W - R}" y1="${Y(c.target)}" y2="${Y(c.target)}"/><text x="${W - R}" y="${Y(c.target) - 6}" text-anchor="end">target</text>`;
   s += ss.map(se => `<path d="${se.pts.map((p, i) => (i ? 'L' : 'M') + X(tx(p)).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('')}" fill="none" style="stroke:${se.color}" stroke-width="${se.thin ? 1.6 : 2.6}" stroke-linejoin="round" stroke-linecap="round" ${se.thin ? 'stroke-dasharray="4 4"' : ''}/>`
     + (!se.thin && se.pts.length <= 60 ? se.pts.map(p => `<circle cx="${X(tx(p)).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${se.pts.length > 30 ? 2.2 : 3.2}" style="fill:${se.color}"/>`).join('') : '')).join('');
+  c.sc = {X, Y, tx, ss, top: T, bot: H - B};
   return s;
 }
 function drawCharts() {
   document.querySelectorAll('svg[data-chart]').forEach(svg => {
-    const [, , , , fn, opt = {}] = CHARTS.find(c => c[0] === svg.dataset.chart);
-    svg.innerHTML = plot({series: fn(), marks: opt.marks?.(), min: opt.min, max: opt.max, target: opt.target ? tg()[opt.target] / (opt.target === 'water' ? 1000 : 1) : null}, svg.clientWidth || 600, 200);
+    const [key, , unit, dp, fn, opt = {}] = CHARTS.find(c => c[0] === svg.dataset.chart);
+    const c = {series: fn(), marks: opt.marks?.(), min: opt.min, max: opt.max, target: opt.target ? tg()[opt.target] / (opt.target === 'water' ? 1000 : 1) : null};
+    svg.innerHTML = plot(c, svg.clientWidth || 600, 200); svg._sc = c.sc && {...c.sc, unit: key === 'exkg' ? exUnit(S.ex) : unit, dp};
+    svg.nextElementSibling.hidden = true;
   });
 }
+// touch (or hover) a graph and slide along it: a line snaps to the nearest day and a bubble shows every value on it
+function peek(svg, clientX) {
+  const sc = svg._sc, tip = svg.nextElementSibling; if (!sc) return;
+  const x = clientX - svg.getBoundingClientRect().left;
+  let best = null; for (const se of sc.ss) for (const p of se.pts) { const d = Math.abs(sc.X(sc.tx(p)) - x); if (!best || d < best.d) best = {d, id: p[0]}; }
+  if (!best) return;
+  const at = sc.ss.map(se => ({se, p: se.pts.find(p => p[0] === best.id)})).filter(o => o.p), px = sc.X(sc.tx(at[0].p));
+  let g = svg.querySelector('.hov'); if (!g) { g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.setAttribute('class', 'hov'); svg.append(g); }
+  g.innerHTML = `<line class="hl" x1="${px}" x2="${px}" y1="${sc.top}" y2="${sc.bot}"/>` + at.map(({se, p}) => `<circle cx="${px}" cy="${sc.Y(p[1])}" r="5" style="fill:${se.color};stroke:var(--bg);stroke-width:2"/>`).join('');
+  tip.innerHTML = `<b>${fdate(best.id)}</b>` + at.map(({se, p}) => `<div>${sc.ss.length > 1 ? `<i style="background:${se.color}"></i>${esc(se.label)} ` : ''}<span class="num">${fmt(p[1], sc.dp)}</span> ${esc(sc.unit)}</div>`).join('');
+  tip.hidden = false; const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(svg.clientWidth - w, px - w / 2)) + 'px';
+}
+const unpeek = () => document.querySelectorAll('.cw .tip').forEach(t => { t.hidden = true; t.previousElementSibling.querySelector('.hov')?.remove(); });
+main.addEventListener('pointerdown', e => { const svg = e.target.closest?.('svg.chart'); if (svg) peek(svg, e.clientX); else unpeek(); });
+main.addEventListener('pointermove', e => { const svg = e.target.closest?.('svg.chart'); if (svg && (e.buttons || e.pointerType === 'mouse')) peek(svg, e.clientX); });
+main.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && e.target.matches?.('svg.chart')) unpeek(); }, true);
 const chartRO = new ResizeObserver(() => S.tab === 'trends' && drawCharts()); chartRO.observe(main);
 
 // ---------- setup ----------
