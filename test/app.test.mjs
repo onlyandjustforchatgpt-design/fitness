@@ -9,7 +9,7 @@ const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const start = html.search(/<script>\r?\n\{/); assert.ok(start > 0, 'app script not found');
 let js = html.slice(html.indexOf('{', start), html.lastIndexOf('</script>'));
 // hand the functions under test out of the app's block scope (the script ends with the block's closing brace)
-js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB, setPer, perShown, cook, prOf, setTxt};\n}';
+js = js.slice(0, js.lastIndexOf('}')) + 'globalThis.T = {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, totals, LAB, setPer, perShown, cook, prOf, setTxt, switchTo, exSets, hasSets, sessions};\n}';
 
 // a stand-in that accepts any property, call or `new` and returns itself: enough for the DOM and Supabase at startup
 const any = new Proxy(function () {}, {
@@ -22,7 +22,7 @@ const ctx = {document: any, window: any, supabase: any, ResizeObserver: any, DOM
   setTimeout, clearTimeout, structuredClone, console};
 vm.createContext(ctx);
 vm.runInContext(js, ctx); // throws on any startup error, e.g. using something before it is defined
-const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, setPer, perShown: shown, cook, totals, prOf, setTxt} = ctx.T;
+const {S, nk, autoN, musAuto, maintenance, logged, lifted, setPath, setPer, perShown: shown, cook, totals, prOf, setTxt, switchTo, exSets, hasSets, sessions} = ctx.T;
 
 const plain = x => x == null ? x : JSON.parse(JSON.stringify(x)); // objects from the app's sandbox compare as plain data
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
@@ -119,6 +119,23 @@ t('PR is the best set before today', () => {
   assert.equal(prOf('Pec deck', '2026-12-01'), null);
   assert.equal(setTxt({kg: 117, reps: 8}, 'kg'), '117 kg × 8');
   assert.equal(setTxt({kg: 20, reps: 8}, 'stack +'), '20 × 8 (stack +)');
+});
+
+t('two workouts on one day keep their own sets', () => {
+  const d = {tr: {day: 'mob', ex: {'Hip opener': [{done: true}]}, n: {'Hip opener': 2}}};
+  switchTo(d.tr, 'mob', 'upper');                                           // tap Upper: the mobility sets step aside
+  assert.deepEqual(plain(d.tr.ex), undefined);
+  d.tr.ex = {'Pec deck': [{kg: 20, reps: 8}]};
+  switchTo(d.tr, 'upper', 'mob');                                           // back to mobility: its sets come back, Upper's wait
+  assert.deepEqual(plain(d.tr.ex), {'Hip opener': [{done: true}]});
+  assert.equal(d.tr.n['Hip opener'], 2);
+  assert.equal(plain(d.tr.by.upper.ex['Pec deck'][0].kg), 20);
+  assert.deepEqual(plain(sessions(d).map(t => t.day)), ['mob', 'upper']);
+  assert.equal(exSets(d, 'Pec deck').length, 1);                           // history still sees both workouts
+  assert.ok(hasSets(d));
+  switchTo(d.tr, 'mob', 'upper'); switchTo(d.tr, 'upper', 'upper');         // tapping the same day twice changes nothing
+  assert.equal(plain(d.tr.ex['Pec deck'][0].reps), 8);
+  assert.deepEqual(plain(Object.keys(d.tr.by)), ['mob']);
 });
 
 console.log(`\n${n} checks passed`);
